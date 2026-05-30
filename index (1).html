@@ -1,0 +1,1522 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="과외관리"/>
+<title>과외 관리</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+body{font-family:'Apple SD Gothic Neo','Noto Sans KR',sans-serif;background:#F0F8FF;min-height:100vh;-webkit-text-size-adjust:100%;}
+input,textarea,select,button{font-family:inherit;}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+::-webkit-scrollbar{width:4px;}::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:4px;}
+@keyframes slideIn{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 1s linear infinite;display:inline-block;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useCallback,useRef}=React;
+
+// ═══ SUPABASE 설정 ═══
+const SUPABASE_URL="https://xcqpvzllpfpitzbzmwbq.supabase.co";
+const SUPABASE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcXB2emxscGZwaXR6Ynptd2JxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5MzI0MjcsImV4cCI6MjA5NTUwODQyN30.ssrkw7v_ggwdKVRF5WSS5QbgVxKU0MxiIDWzSvWUsJ4";
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+// ═══ 세션 관리 ═══
+const SESSION_KEY="tutor_session_v2";
+const saveSession=s=>{try{localStorage.setItem(SESSION_KEY,JSON.stringify(s));}catch(e){}};
+const loadSession=()=>{try{const s=localStorage.getItem(SESSION_KEY);return s?JSON.parse(s):null;}catch(e){return null;}};
+const clearSession=()=>{try{localStorage.removeItem(SESSION_KEY);}catch(e){}};
+// ═══ 상수 ═══
+const SM={"수업완료":{bg:"#CCFFCC",color:"#2E8B57",border:"#90EE90",dot:"#2E8B57"},"일정변경":{bg:"#fef9c3",color:"#ca8a04",border:"#fde68a",dot:"#ca8a04"},"수업예정":{bg:"#E8F4FF",color:"#007FFF",border:"#92E1FF",dot:"#007FFF"},"보강":{bg:"#fce7f3",color:"#db2777",border:"#fbcfe8",dot:"#db2777"}};
+const LS=["수업완료","일정변경","수업예정","보강"];
+const WD=["월","화","수","목","금","토","일"];
+const METHODS=["계좌이체","현금","카드","카카오페이","기타"];
+const TODAY=new Date();
+
+// ═══ 유틸 ═══
+const fmt=n=>Number(n)?.toLocaleString("ko-KR")??"0";
+const calcM=f=>Math.round(Number(f?.hourlyRate||0)*Number(f?.hoursPerLesson||0)*Number(f?.lessonsPerMonth||0));
+const todayStr=()=>{const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;};
+
+const getGrade=s=>{
+  if(s===null||s===undefined||s==="")return null;
+  if(s==="F")return{l:"F",c:"#ef4444",b:"#fef2f2"};
+  const n=Number(s);
+  if(n>=98)return{l:"A+",c:"#007FFF",b:"#E8F4FF"};
+  if(n>=95)return{l:"A",c:"#8b5cf6",b:"#f5f3ff"};
+  if(n>=90)return{l:"B+",c:"#89CFF0",b:"#E8F4FF"};
+  if(n>=85)return{l:"B",c:"#90EE90",b:"#F0FFF0"};
+  if(n>=80)return{l:"C+",c:"#f59e0b",b:"#fffbeb"};
+  if(n>=50)return{l:"C",c:"#f97316",b:"#fff7ed"};
+  return{l:"D",c:"#ef4444",b:"#fef2f2"};
+};
+
+const GB=({score,size="md"})=>{
+  const g=score==="F"?{l:"F",c:"#ef4444",b:"#fef2f2"}:getGrade(score);
+  if(!g)return<span style={{color:"#cbd5e1",fontSize:12}}>—</span>;
+  const s=size==="lg"?{fs:20,px:16,py:7,r:12}:size==="sm"?{fs:11,px:7,py:2,r:6}:{fs:13,px:10,py:3,r:8};
+  return<span style={{background:g.b,color:g.c,fontWeight:900,fontSize:s.fs,padding:`${s.py}px ${s.px}px`,borderRadius:s.r,border:`1.5px solid ${g.c}33`,letterSpacing:.5,display:"inline-block"}}>{g.l}</span>;
+};
+
+const calcHWScore=hw=>{
+  if(!hw||!hw.length)return null;
+  if(hw.every(h=>!h.done))return"F";
+  let t=0;hw.forEach(h=>{if(h.done)t+=100;else{const tot=Number(h.total)||1,c=Number(h.completed)||0;t+=Math.round(c/tot*100);}});
+  return Math.round(t/hw.length);
+};
+
+// ═══ 공통 UI ═══
+const Spinner=()=><div style={{display:"flex",alignItems:"center",justifyContent:"center",padding:40}}><span className="spin" style={{fontSize:32}}>⏳</span></div>;
+
+const Modal=({title,onClose,children,maxW=500})=>(
+  <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+    <div onClick={e=>e.stopPropagation()} style={{background:"#fff",borderRadius:24,padding:28,maxWidth:maxW,width:"100%",boxShadow:"0 24px 80px rgba(0,0,0,.2)",maxHeight:"92vh",overflowY:"auto"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <h3 style={{margin:0,fontSize:18,fontWeight:800,color:"#1e293b"}}>{title}</h3>
+        <button onClick={onClose} style={{background:"#f1f5f9",border:"none",borderRadius:10,width:34,height:34,cursor:"pointer",fontSize:18,color:"#94a3b8"}}>✕</button>
+      </div>
+      {children}
+    </div>
+  </div>
+);
+
+const Inp=({label,...p})=>(
+  <div style={{marginBottom:12}}>
+    {label&&<label style={{fontSize:13,color:"#64748b",fontWeight:600,display:"block",marginBottom:4}}>{label}</label>}
+    <input {...p} style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14,boxSizing:"border-box",...(p.style||{})}}/>
+  </div>
+);
+
+const Toast=({msg,type="success"})=>{
+  if(!msg)return null;
+  const colors=type==="error"?{bg:"#fef2f2",color:"#dc2626",border:"#fecaca"}:{bg:"#f0fdf4",color:"#2E8B57",border:"#90EE90"};
+  return<div style={{position:"fixed",top:80,left:"50%",transform:"translateX(-50%)",background:colors.bg,color:colors.color,border:`1.5px solid ${colors.border}`,borderRadius:14,padding:"12px 24px",fontWeight:700,fontSize:14,zIndex:9999,boxShadow:"0 4px 20px rgba(0,0,0,.1)",animation:"slideIn .3s ease",whiteSpace:"nowrap"}}>{msg}</div>;
+};
+// ═══ 로그인 페이지 ═══
+const LoginPage=({onLogin})=>{
+  const[mode,setMode]=useState("login"); // login | signup
+  const[role,setRole]=useState("teacher");
+  const[name,setName]=useState("");
+  const[code,setCode]=useState("");
+  const[code2,setCode2]=useState(""); // 비번 확인 (가입용)
+  const[error,setError]=useState("");
+  const[loading,setLoading]=useState(false);
+  const[showPwChange,setShowPwChange]=useState(false);
+  const[newPw,setNewPw]=useState("");const[newPw2,setNewPw2]=useState("");
+
+  const resetForm=()=>{setName("");setCode("");setCode2("");setError("");};
+
+  const handleLogin=async()=>{
+    setError("");setLoading(true);
+    if(!name.trim()){setError("이름을 입력해주세요.");setLoading(false);return;}
+    try{
+      if(role==="teacher"){
+        if(!/^\d{8}$/.test(code)){setError("8자리 숫자 비밀번호를 입력해주세요.");setLoading(false);return;}
+        const{data,error:err}=await sb.from("teachers").select("*").eq("name",name.trim()).eq("password",code).single();
+        if(err||!data){setError("이름 또는 비밀번호가 맞지 않습니다.");setLoading(false);return;}
+        const session={role:"teacher",name:data.name,teacherId:data.id};
+        saveSession(session);onLogin(session);
+      } else if(role==="student"){
+        if(code.length!==4){setError("전화번호 뒷 4자리를 입력해주세요.");setLoading(false);return;}
+        const{data,error:err}=await sb.from("students").select("*").eq("name",name.trim()).single();
+        if(err||!data){setError("이름이 맞지 않습니다.");setLoading(false);return;}
+        if(!data.student_contact||data.student_contact.slice(-4)!==code){setError("전화번호 뒷 4자리가 맞지 않습니다.");setLoading(false);return;}
+        const session={role:"student",name:data.name,studentId:data.id,teacherId:data.teacher_id};
+        saveSession(session);onLogin(session);
+      } else {
+        if(code.length!==4){setError("전화번호 뒷 4자리를 입력해주세요.");setLoading(false);return;}
+        const{data,error:err}=await sb.from("students").select("*").eq("parent_name",name.trim()).single();
+        if(err||!data){setError("이름이 맞지 않습니다.");setLoading(false);return;}
+        if(!data.parent_contact||data.parent_contact.slice(-4)!==code){setError("전화번호 뒷 4자리가 맞지 않습니다.");setLoading(false);return;}
+        const session={role:"parent",name:data.parent_name,studentId:data.id,teacherId:data.teacher_id};
+        saveSession(session);onLogin(session);
+      }
+    }catch(e){setError("오류가 발생했습니다. 다시 시도해주세요.");}
+    setLoading(false);
+  };
+
+  const handleSignup=async()=>{
+    setError("");setLoading(true);
+    if(!name.trim()){setError("이름을 입력해주세요.");setLoading(false);return;}
+    if(!/^\d{8}$/.test(code)){setError("비밀번호는 8자리 숫자여야 해요.");setLoading(false);return;}
+    if(code!==code2){setError("비밀번호가 일치하지 않아요.");setLoading(false);return;}
+    try{
+      // 중복 이름 체크
+      const{data:exists}=await sb.from("teachers").select("id").eq("name",name.trim()).single();
+      if(exists){setError("이미 사용 중인 이름이에요.");setLoading(false);return;}
+      // 가입
+      const{data,error:err}=await sb.from("teachers").insert({name:name.trim(),password:code}).select().single();
+      if(err||!data){setError("가입 실패: "+( err?.message||"다시 시도해주세요."));setLoading(false);return;}
+      const session={role:"teacher",name:data.name,teacherId:data.id};
+      saveSession(session);onLogin(session);
+    }catch(e){setError("오류가 발생했습니다.");}
+    setLoading(false);
+  };
+
+  const handlePwChange=async()=>{
+    if(!/^\d{8}$/.test(newPw)){setError("8자리 숫자를 입력해주세요.");return;}
+    if(newPw!==newPw2){setError("비밀번호가 일치하지 않습니다.");return;}
+    const{error:err}=await sb.from("teachers").update({password:newPw}).eq("name",name.trim());
+    if(err){setError("변경 실패. 이름을 먼저 입력해주세요.");return;}
+    setShowPwChange(false);setNewPw("");setNewPw2("");setError("");
+    alert("비밀번호가 변경됐어요!");
+  };
+
+  const roles=[
+    {key:"teacher",label:"선생님",icon:"👩‍🏫",color:"#007FFF"},
+    {key:"student",label:"학생",icon:"🎒",color:"#2E8B57"},
+    {key:"parent",label:"학부모",icon:"👨‍👩‍👦",color:"#89CFF0"},
+  ];
+  const rc=roles.find(r=>r.key===role);
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(160deg,#92E1FF 0%,#007FFF 50%,#90EE90 100%)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div style={{background:"#fff",borderRadius:28,padding:32,maxWidth:400,width:"100%",boxShadow:"0 32px 80px rgba(0,0,0,.25)",animation:"slideIn .4s ease"}}>
+
+        {/* 로고 */}
+        <div style={{textAlign:"center",marginBottom:24}}>
+          <div style={{fontSize:52,marginBottom:8}}>📚</div>
+          <div style={{fontSize:26,fontWeight:900,color:"#1e293b"}}>과외 관리</div>
+          <div style={{fontSize:13,color:"#94a3b8",marginTop:3}}>스마트 과외 관리 앱</div>
+        </div>
+
+        {/* 로그인 / 가입 탭 */}
+        <div style={{display:"flex",background:"#f1f5f9",borderRadius:16,padding:4,marginBottom:22}}>
+          {[["login","로그인"],["signup","선생님 가입"]].map(([k,l])=>(
+            <button key={k} onClick={()=>{setMode(k);resetForm();}}
+              style={{flex:1,padding:"10px 0",borderRadius:13,border:"none",cursor:"pointer",fontWeight:700,fontSize:14,
+                background:mode===k?"#fff":"transparent",color:mode===k?"#007FFF":"#94a3b8",
+                boxShadow:mode===k?"0 2px 8px rgba(0,0,0,.1)":"none",transition:"all .2s"}}>{l}</button>
+          ))}
+        </div>
+
+        {/* 가입 모드 */}
+        {mode==="signup"&&(
+          <div>
+            <div style={{background:"#E8F4FF",borderRadius:14,padding:"12px 16px",marginBottom:18,border:"1px solid #89CFF0"}}>
+              <div style={{fontSize:13,color:"#007FFF",fontWeight:700,marginBottom:3}}>👩‍🏫 선생님 계정 만들기</div>
+              <div style={{fontSize:12,color:"#64748b"}}>가입 후 학생을 추가하고 관리할 수 있어요.</div>
+            </div>
+            <Inp label="이름 (실명)" value={name} onChange={e=>setName(e.target.value)} placeholder="홍길동"/>
+            <div style={{marginBottom:12}}>
+              <label style={{fontSize:13,color:"#64748b",fontWeight:600,display:"block",marginBottom:4}}>비밀번호 (8자리 숫자)</label>
+              <input value={code} onChange={e=>setCode(e.target.value)} type="password" maxLength={8} inputMode="numeric" placeholder="••••••••"
+                style={{width:"100%",padding:"12px 16px",borderRadius:12,border:"1.5px solid #e2e8f0",fontSize:22,boxSizing:"border-box",letterSpacing:8,textAlign:"center"}}/>
+            </div>
+            <div style={{marginBottom:18}}>
+              <label style={{fontSize:13,color:"#64748b",fontWeight:600,display:"block",marginBottom:4}}>비밀번호 확인</label>
+              <input value={code2} onChange={e=>setCode2(e.target.value)} type="password" maxLength={8} inputMode="numeric" placeholder="••••••••"
+                onKeyDown={e=>e.key==="Enter"&&handleSignup()}
+                style={{width:"100%",padding:"12px 16px",borderRadius:12,border:"1.5px solid #e2e8f0",fontSize:22,boxSizing:"border-box",letterSpacing:8,textAlign:"center"}}/>
+            </div>
+            {error&&<div style={{background:"#fef2f2",border:"1.5px solid #fecaca",borderRadius:12,padding:"10px 14px",marginBottom:14,fontSize:13,color:"#dc2626",fontWeight:600}}>⚠️ {error}</div>}
+            <button onClick={handleSignup} disabled={loading}
+              style={{width:"100%",padding:15,borderRadius:16,border:"none",background:"linear-gradient(135deg,#007FFF,#89CFF0)",color:"#fff",fontWeight:800,fontSize:16,cursor:"pointer",opacity:loading?.7:1}}>
+              {loading?"가입 중...":"👩‍🏫 선생님 가입하기"}
+            </button>
+          </div>
+        )}
+
+        {/* 로그인 모드 */}
+        {mode==="login"&&(<>
+          {/* 역할 선택 */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>
+            {roles.map(r=>(
+              <button key={r.key} onClick={()=>{setRole(r.key);setError("");setCode("");}}
+                style={{padding:"12px 4px",borderRadius:16,border:`2px solid ${role===r.key?r.color:"#e2e8f0"}`,
+                  background:role===r.key?`${r.color}15`:"#F0F8FF",cursor:"pointer",transition:"all .18s"}}>
+                <div style={{fontSize:24,marginBottom:4}}>{r.icon}</div>
+                <div style={{fontSize:13,fontWeight:700,color:role===r.key?r.color:"#64748b"}}>{r.label}</div>
+              </button>
+            ))}
+          </div>
+
+          <Inp label="이름" value={name} onChange={e=>setName(e.target.value)}
+            placeholder={role==="parent"?"학부모 이름":"이름"}/>
+
+          <div style={{marginBottom:18}}>
+            <label style={{fontSize:13,color:"#64748b",fontWeight:600,display:"block",marginBottom:6}}>
+              {role==="teacher"?"비밀번호 (8자리 숫자)":"전화번호 뒷 4자리"}
+            </label>
+            <input value={code} onChange={e=>setCode(e.target.value)}
+              type="password" maxLength={role==="teacher"?8:4}
+              inputMode="numeric" placeholder={role==="teacher"?"••••••••":"1234"}
+              onKeyDown={e=>e.key==="Enter"&&handleLogin()}
+              style={{width:"100%",padding:"13px 16px",borderRadius:14,border:"1.5px solid #e2e8f0",fontSize:22,boxSizing:"border-box",letterSpacing:8,textAlign:"center"}}/>
+          </div>
+
+          {error&&<div style={{background:"#fef2f2",border:"1.5px solid #fecaca",borderRadius:12,padding:"10px 14px",marginBottom:14,fontSize:13,color:"#dc2626",fontWeight:600}}>⚠️ {error}</div>}
+
+          <button onClick={handleLogin} disabled={loading}
+            style={{width:"100%",padding:15,borderRadius:16,border:"none",
+              background:`linear-gradient(135deg,${rc.color},${rc.color}bb)`,
+              color:"#fff",fontWeight:800,fontSize:16,cursor:"pointer",
+              boxShadow:`0 6px 20px ${rc.color}44`,opacity:loading?.7:1}}>
+            {loading?"로그인 중...":rc.icon+" "+rc.label+"으로 로그인"}
+          </button>
+
+          {role==="teacher"&&(
+            <>
+              <button onClick={()=>setShowPwChange(v=>!v)}
+                style={{width:"100%",marginTop:10,padding:"9px 0",border:"none",background:"transparent",color:"#94a3b8",fontSize:13,cursor:"pointer",fontWeight:600}}>
+                🔑 비밀번호 변경
+              </button>
+              {showPwChange&&(
+                <div style={{marginTop:6,background:"#F0F8FF",borderRadius:16,padding:16,border:"1.5px solid #89CFF0"}}>
+                  <div style={{fontSize:13,fontWeight:700,color:"#1e293b",marginBottom:10}}>새 비밀번호 설정</div>
+                  <input value={newPw} onChange={e=>setNewPw(e.target.value)} type="password" maxLength={8} inputMode="numeric" placeholder="새 비밀번호 8자리"
+                    style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:16,marginBottom:8,boxSizing:"border-box",letterSpacing:4,textAlign:"center"}}/>
+                  <input value={newPw2} onChange={e=>setNewPw2(e.target.value)} type="password" maxLength={8} inputMode="numeric" placeholder="비밀번호 확인"
+                    style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:16,marginBottom:10,boxSizing:"border-box",letterSpacing:4,textAlign:"center"}}/>
+                  <button onClick={handlePwChange}
+                    style={{width:"100%",padding:10,borderRadius:10,border:"none",background:"#007FFF",color:"#fff",fontWeight:700,cursor:"pointer",fontSize:14}}>변경하기</button>
+                </div>
+              )}
+            </>
+          )}
+        </>)}
+      </div>
+    </div>
+  );
+};
+// ═══ 캘린더 ═══
+const Cal=({lessons=[],accentColor="#007FFF",teacherStudents})=>{
+  const[curr,setCurr]=useState(new Date());const[selDay,setSelDay]=useState(null);
+  const yr=curr.getFullYear(),mo=curr.getMonth();
+  const fd=new Date(yr,mo,1).getDay(),dim=new Date(yr,mo+1,0).getDate();
+  const cells=[];for(let i=0;i<fd;i++)cells.push(null);for(let i=1;i<=dim;i++)cells.push(i);
+  const ds=d=>`${yr}-${String(mo+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+  const getEvs=d=>{
+    if(!d)return[];const dstr=ds(d);
+    if(teacherStudents){const r=[];teacherStudents.forEach(s=>(s.lessons||[]).forEach(l=>{if(l.date===dstr)r.push({name:s.name,...l});}));return r;}
+    return lessons.filter(l=>l.date===dstr);
+  };
+  const td=new Date();const isToday=d=>d===td.getDate()&&mo===td.getMonth()&&yr===td.getFullYear();
+  return(
+    <div style={{background:"#fff",borderRadius:20,border:"1.5px solid #e2e8f0",overflow:"hidden"}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 16px 10px",borderBottom:"1px solid #f1f5f9"}}>
+        <button onClick={()=>{setCurr(new Date(yr,mo-1,1));setSelDay(null);}} style={{background:"#F0F8FF",border:"none",borderRadius:10,width:32,height:32,cursor:"pointer",fontSize:16,color:"#64748b"}}>‹</button>
+        <span style={{fontWeight:800,fontSize:16,color:"#1e293b"}}>{yr}년 {mo+1}월</span>
+        <button onClick={()=>{setCurr(new Date(yr,mo+1,1));setSelDay(null);}} style={{background:"#F0F8FF",border:"none",borderRadius:10,width:32,height:32,cursor:"pointer",fontSize:16,color:"#64748b"}}>›</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",padding:"6px 8px 2px"}}>
+        {["일","월","화","수","목","금","토"].map((d,i)=><div key={d} style={{textAlign:"center",fontSize:11,fontWeight:700,color:i===0?"#f87171":i===6?"#60a5fa":"#94a3b8",paddingBottom:3}}>{d}</div>)}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",padding:"0 8px 8px",gap:"1px 0"}}>
+        {cells.map((day,i)=>{
+          const evs=getEvs(day),sel=day===selDay,tod=isToday(day),dow=(fd+(day?day-1:0))%7;
+          return(
+            <div key={i} onClick={()=>day&&evs.length&&setSelDay(sel?null:day)}
+              style={{minHeight:52,padding:"3px 2px",borderRadius:9,background:sel?accentColor:tod?`${accentColor}18`:"transparent",border:tod&&!sel?`1.5px solid ${accentColor}50`:"1.5px solid transparent",cursor:evs.length?"pointer":"default"}}>
+              {day&&<>
+                <div style={{textAlign:"center",fontSize:12,fontWeight:tod||sel?800:400,color:sel?"#fff":tod?accentColor:dow===0?"#f87171":dow===6?"#60a5fa":"#64748b",marginBottom:2}}>{day}</div>
+                <div style={{display:"flex",flexDirection:"column",gap:1,alignItems:"center"}}>
+                  {teacherStudents
+                    ?evs.slice(0,3).map((e,ei)=>{const c=SM[e.status];return<div key={ei} style={{width:"80%",height:4,borderRadius:3,background:sel?"rgba(255,255,255,.6)":c.dot}}/>;})
+                    :evs.slice(0,1).map((e,ei)=>{const c=SM[e.status];return<div key={ei} style={{fontSize:9,fontWeight:700,background:sel?"rgba(255,255,255,.25)":c.bg,color:sel?"#fff":c.color,padding:"1px 3px",borderRadius:4,border:`1px solid ${sel?"transparent":c.border}`,whiteSpace:"nowrap",overflow:"hidden",maxWidth:42,textOverflow:"ellipsis"}}>{e.status}</div>;})}
+                </div>
+              </>}
+            </div>
+          );
+        })}
+      </div>
+      {selDay&&getEvs(selDay).length>0&&(
+        <div style={{borderTop:"1px solid #f1f5f9",padding:"12px 14px 14px"}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#64748b",marginBottom:8}}>{mo+1}월 {selDay}일</div>
+          {getEvs(selDay).map((e,i)=>{const c=SM[e.status];return(
+            <div key={i} style={{background:c.bg,border:`1px solid ${c.border}`,borderRadius:12,padding:"10px 14px",marginBottom:6}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{display:"flex",gap:8,alignItems:"center"}}>{teacherStudents&&<span style={{fontWeight:800,fontSize:14,color:"#1e293b"}}>{e.name}</span>}<span style={{fontSize:12,fontWeight:700,color:c.color}}>{e.status}</span></div>
+                <div style={{display:"flex",gap:6}}>{e.homework_grade!=null&&<GB score={e.homework_grade} size="sm"/>}{e.word_grade!=null&&<GB score={e.word_grade} size="sm"/>}</div>
+              </div>
+              {e.content&&<p style={{margin:"5px 0 0",fontSize:12,color:"#475569"}}>{e.content}</p>}
+            </div>
+          );})}
+        </div>
+      )}
+      <div style={{padding:"6px 14px 12px",display:"flex",flexWrap:"wrap",gap:6,borderTop:"1px solid #f8fafc"}}>
+        {LS.map(s=>{const c=SM[s];return<span key={s} style={{fontSize:10,background:c.bg,color:c.color,padding:"3px 8px",borderRadius:20,fontWeight:700,border:`1px solid ${c.border}`}}>{s}</span>;})}
+      </div>
+    </div>
+  );
+};
+// ═══ 단어장 ═══
+const WordBook=({words=[],onUpdate,isTeacher})=>{
+  const[mode,setMode]=useState("list");const[ci,setCi]=useState(0);const[flip,setFlip]=useState(false);
+  const[qi,setQi]=useState(0);const[qIn,setQIn]=useState("");const[qRes,setQRes]=useState(null);
+  const[nw,setNw]=useState("");const[nm,setNm]=useState("");const[showAdd,setShowAdd]=useState(false);
+  const[filter,setFilter]=useState("all");
+  const fil=words.filter(w=>filter==="all"?true:filter==="mastered"?w.mastered:!w.mastered);
+  const unm=words.filter(w=>!w.mastered);
+  const mc=words.filter(w=>w.mastered).length,pct=words.length?Math.round(mc/words.length*100):0;
+  const addW=()=>{if(!nw.trim())return;onUpdate([...words,{id:Date.now(),word:nw.trim(),meaning:nm.trim(),mastered:false,addedAt:new Date().toISOString().slice(0,10)}]);setNw("");setNm("");setShowAdd(false);};
+  const togM=id=>onUpdate(words.map(w=>w.id===id?{...w,mastered:!w.mastered}:w));
+  const remW=id=>onUpdate(words.filter(w=>w.id!==id));
+  const card=fil[ci%Math.max(fil.length,1)];
+  const nc=()=>{setFlip(false);setTimeout(()=>setCi(i=>(i+1)%fil.length),120);};
+  const pc=()=>{setFlip(false);setTimeout(()=>setCi(i=>(i-1+fil.length)%fil.length),120);};
+  const qW=unm[qi%Math.max(unm.length,1)];
+  const chkQ=()=>{if(!qW)return;const ok=qIn.trim().toLowerCase()===qW.meaning.toLowerCase();setQRes(ok);if(ok)togM(qW.id);};
+  const nxtQ=()=>{setQIn("");setQRes(null);setQi(i=>i+1);};
+  return(
+    <div>
+      <div style={{background:"linear-gradient(135deg,#dc2626,#ef4444)",borderRadius:18,padding:18,color:"#fff",marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div><div style={{fontSize:13,opacity:.85}}>오답 단어장</div><div style={{fontSize:26,fontWeight:900,marginTop:2}}>{words.length}개</div><div style={{fontSize:13,opacity:.8,marginTop:2}}>암기 {mc}개 · 미암기 {words.length-mc}개</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:28,fontWeight:900}}>{pct}%</div><div style={{fontSize:11,opacity:.8}}>암기율</div></div>
+        </div>
+        <div style={{height:6,background:"rgba(255,255,255,.3)",borderRadius:10,marginTop:12}}><div style={{height:"100%",width:`${pct}%`,background:"#fff",borderRadius:10,transition:"width .5s"}}/></div>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:16}}>
+        {[["list","📋 목록"],["flashcard","🃏 플래시카드"],["quiz","✏️ 퀴즈"]].map(([k,l])=>(
+          <button key={k} onClick={()=>{setMode(k);setCi(0);setFlip(false);setQi(0);setQIn("");setQRes(null);}} style={{flex:1,padding:"9px 4px",borderRadius:14,border:"none",cursor:"pointer",fontWeight:700,fontSize:13,background:mode===k?"#dc2626":"#f1f5f9",color:mode===k?"#fff":"#64748b"}}>{l}</button>
+        ))}
+      </div>
+      {mode==="list"&&(<>
+        <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+          {[["all","전체"],["unmastered","미암기"],["mastered","암기완료"]].map(([k,l])=>(
+            <button key={k} onClick={()=>setFilter(k)} style={{padding:"6px 14px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:12,background:filter===k?"#1e293b":"#f1f5f9",color:filter===k?"#fff":"#64748b"}}>{l}</button>
+          ))}
+          {isTeacher&&<button onClick={()=>setShowAdd(v=>!v)} style={{marginLeft:"auto",padding:"6px 14px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:12,background:"#dc2626",color:"#fff"}}>+ 추가</button>}
+        </div>
+        {isTeacher&&showAdd&&(
+          <div style={{background:"#fef2f2",borderRadius:16,padding:14,marginBottom:14,border:"1.5px solid #fecaca"}}>
+            <div style={{display:"flex",gap:8,marginBottom:8}}>
+              <input value={nw} onChange={e=>setNw(e.target.value)} placeholder="단어 (영어)" style={{flex:1,padding:"9px 12px",borderRadius:10,border:"1.5px solid #fecaca",fontSize:14}}/>
+              <input value={nm} onChange={e=>setNm(e.target.value)} placeholder="뜻" onKeyDown={e=>e.key==="Enter"&&addW()} style={{flex:1,padding:"9px 12px",borderRadius:10,border:"1.5px solid #fecaca",fontSize:14}}/>
+            </div>
+            <button onClick={addW} style={{width:"100%",background:"#dc2626",color:"#fff",border:"none",borderRadius:10,padding:10,fontWeight:700,cursor:"pointer"}}>추가</button>
+          </div>
+        )}
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {fil.map(w=>(
+            <div key={w.id} style={{background:w.mastered?"#f0fdf4":"#fff",borderRadius:14,padding:"12px 16px",border:`1.5px solid ${w.mastered?"#90EE90":"#fee2e2"}`,display:"flex",alignItems:"center",gap:12}}>
+              <button onClick={()=>togM(w.id)} style={{width:28,height:28,borderRadius:8,border:`2px solid ${w.mastered?"#2E8B57":"#fca5a5"}`,background:w.mastered?"#2E8B57":"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",flexShrink:0}}>
+                {w.mastered&&<span style={{color:"#fff",fontSize:14,fontWeight:900}}>✓</span>}
+              </button>
+              <div style={{flex:1}}>
+                <div style={{fontSize:15,fontWeight:800,color:w.mastered?"#2E8B57":"#dc2626"}}>{w.word}</div>
+                <div style={{fontSize:13,color:"#64748b",marginTop:2}}>{w.meaning}</div>
+                <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>추가: {w.addedAt}</div>
+              </div>
+              {isTeacher&&<button onClick={()=>remW(w.id)} style={{background:"none",border:"none",color:"#fca5a5",cursor:"pointer",fontSize:18}}>✕</button>}
+            </div>
+          ))}
+          {fil.length===0&&<div style={{textAlign:"center",padding:"30px 0",color:"#94a3b8"}}><div style={{fontSize:32}}>🎉</div><div style={{fontWeight:600,marginTop:8}}>해당 단어 없어요!</div></div>}
+        </div>
+      </>)}
+      {mode==="flashcard"&&fil.length>0&&(
+        <div style={{textAlign:"center"}}>
+          <div style={{fontSize:13,color:"#94a3b8",marginBottom:12}}>{(ci%fil.length)+1} / {fil.length}</div>
+          <div onClick={()=>setFlip(f=>!f)} style={{background:flip?"#fef2f2":"#fff",border:`2px solid ${flip?"#fca5a5":"#e2e8f0"}`,borderRadius:24,padding:"48px 32px",cursor:"pointer",marginBottom:20,minHeight:180,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
+            <div style={{fontSize:11,color:"#94a3b8",marginBottom:12,fontWeight:600}}>{flip?"뜻":"단어 (탭하면 뜻 확인)"}</div>
+            <div style={{fontSize:flip?22:28,fontWeight:900,color:flip?"#dc2626":"#1e293b"}}>{flip?card?.meaning:card?.word}</div>
+            {!flip&&<div style={{fontSize:12,color:"#cbd5e1",marginTop:16}}>👆 탭해서 뒤집기</div>}
+          </div>
+          <div style={{display:"flex",gap:12,justifyContent:"center"}}>
+            <button onClick={pc} style={{background:"#f1f5f9",border:"none",borderRadius:14,padding:"10px 24px",fontWeight:700,cursor:"pointer",fontSize:18,color:"#64748b"}}>◀</button>
+            <button onClick={()=>card&&togM(card.id)} style={{background:card?.mastered?"#CCFFCC":"#fef2f2",border:`1.5px solid ${card?.mastered?"#90EE90":"#fca5a5"}`,borderRadius:14,padding:"10px 20px",fontWeight:700,cursor:"pointer",fontSize:13,color:card?.mastered?"#2E8B57":"#dc2626"}}>{card?.mastered?"✓ 암기완료":"○ 미암기"}</button>
+            <button onClick={nc} style={{background:"#f1f5f9",border:"none",borderRadius:14,padding:"10px 24px",fontWeight:700,cursor:"pointer",fontSize:18,color:"#64748b"}}>▶</button>
+          </div>
+        </div>
+      )}
+      {mode==="quiz"&&(
+        <div>
+          {unm.length===0?<div style={{textAlign:"center",padding:"40px 20px"}}><div style={{fontSize:48}}>🏆</div><div style={{fontSize:20,fontWeight:900,color:"#2E8B57",marginTop:12}}>모든 단어를 암기했어요!</div></div>
+          :<>
+            <div style={{background:"#fff",borderRadius:20,padding:28,border:"1.5px solid #fee2e2",textAlign:"center",marginBottom:14}}>
+              <div style={{fontSize:12,color:"#94a3b8",marginBottom:12}}>이 단어의 뜻을 입력하세요</div>
+              <div style={{fontSize:32,fontWeight:900,color:"#dc2626",marginBottom:24}}>{qW?.word}</div>
+              {qRes===null?<>
+                <input value={qIn} onChange={e=>setQIn(e.target.value)} onKeyDown={e=>e.key==="Enter"&&chkQ()} placeholder="뜻 입력..." style={{width:"100%",padding:"12px 16px",borderRadius:12,border:"1.5px solid #e2e8f0",fontSize:16,textAlign:"center",boxSizing:"border-box",marginBottom:12}}/>
+                <button onClick={chkQ} style={{width:"100%",background:"#dc2626",color:"#fff",border:"none",borderRadius:12,padding:13,fontWeight:800,cursor:"pointer",fontSize:15}}>확인</button>
+              </>:<div>
+                <div style={{fontSize:40,marginBottom:8}}>{qRes?"🎉":"😅"}</div>
+                <div style={{fontSize:16,fontWeight:800,color:qRes?"#2E8B57":"#ef4444",marginBottom:8}}>{qRes?"정답!":"오답"}</div>
+                <div style={{fontSize:14,color:"#64748b",marginBottom:16}}>정답: <strong>{qW?.meaning}</strong></div>
+                <button onClick={nxtQ} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:12,padding:"10px 28px",fontWeight:700,cursor:"pointer",fontSize:14}}>다음 단어 →</button>
+              </div>}
+            </div>
+            <div style={{background:"#F0F8FF",borderRadius:14,padding:"12px 16px",textAlign:"center"}}>남은 단어: <strong style={{color:"#dc2626"}}>{unm.length}개</strong></div>
+          </>}
+        </div>
+      )}
+    </div>
+  );
+};
+// ═══ 공지 피드 ═══
+const Feed=({student,lessons=[],isParent})=>{
+  const pub=lessons.filter(l=>l.published&&(l.content||l.homework_grade!=null||l.word_grade!=null||l.status!=="수업예정")).sort((a,b)=>b.date.localeCompare(a.date));
+  if(!pub.length)return<div style={{textAlign:"center",padding:"40px 20px",color:"#94a3b8"}}><div style={{fontSize:40,marginBottom:12}}>📭</div><div style={{fontSize:15,fontWeight:600}}>아직 공지된 수업 내용이 없어요</div></div>;
+  return(
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      {pub.map(l=>{const c=SM[l.status];const hg=l.homework_grade!=null||l.word_grade!=null;return(
+        <div key={l.id} style={{background:"#fff",borderRadius:20,overflow:"hidden",boxShadow:"0 2px 12px rgba(0,0,0,.06)",border:"1.5px solid #f1f5f9"}}>
+          <div style={{background:`linear-gradient(135deg,${c.color}22,${c.color}08)`,borderBottom:`3px solid ${c.color}`,padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div><div style={{fontSize:16,fontWeight:800,color:"#1e293b"}}>{l.date}</div><div style={{fontSize:12,color:"#64748b",marginTop:2}}>{student.schedule?.[0]?.day}요일 {student.schedule?.[0]?.time}</div></div>
+            <span style={{fontSize:13,fontWeight:800,background:c.bg,color:c.color,padding:"5px 14px",borderRadius:20,border:`1.5px solid ${c.border}`}}>{l.status}</span>
+          </div>
+          {l.content&&<div style={{padding:"14px 20px 0"}}><p style={{margin:0,fontSize:14,color:"#374151",lineHeight:1.6}}>{l.content}</p></div>}
+          {hg&&<div style={{padding:"12px 20px",display:"flex",gap:12,flexWrap:"wrap"}}>
+            {l.homework_grade!=null&&<div style={{display:"flex",alignItems:"center",gap:10,background:"#F0F8FF",borderRadius:12,padding:"10px 16px",flex:1,minWidth:100}}><span style={{fontSize:13,color:"#64748b",fontWeight:600}}>📝 숙제</span><GB score={l.homework_grade} size="lg"/></div>}
+            {l.word_grade!=null&&<div style={{display:"flex",alignItems:"center",gap:10,background:"#F0F8FF",borderRadius:12,padding:"10px 16px",flex:1,minWidth:100}}><span style={{fontSize:13,color:"#64748b",fontWeight:600}}>📖 단어</span><GB score={l.word_grade} size="lg"/></div>}
+          </div>}
+          {!l.content&&!hg&&<div style={{padding:"14px 20px",fontSize:13,color:"#94a3b8"}}>내용 준비 중입니다.</div>}
+        </div>
+      );})}
+    </div>
+  );
+};
+
+// ═══ 학생 페이지 ═══
+const StudentPage=({student,lessons=[],onUpdateHomework,onUpdateWords})=>{
+  const[tab,setTab]=useState("feed");
+  const hw=student.homework||[];
+  const prog=hw.length?Math.round(hw.filter(h=>h.done).length/hw.length*100):0;
+  const nxt=lessons.find(l=>l.status==="수업예정");
+  return(
+    <div style={{paddingBottom:40}}>
+      <div style={{background:"linear-gradient(135deg,#007FFF,#89CFF0)",padding:"28px 20px 20px",color:"#fff"}}>
+        <div style={{maxWidth:520,margin:"0 auto"}}>
+          <div style={{fontSize:13,opacity:.8,marginBottom:4}}>학생 페이지</div>
+          <div style={{fontSize:24,fontWeight:900}}>{student.name}</div>
+          <div style={{fontSize:13,opacity:.85,marginTop:2}}>{student.school} · {student.grade}</div>
+          {nxt&&<div style={{marginTop:14,background:"rgba(255,255,255,.2)",borderRadius:14,padding:"10px 16px",display:"flex",gap:12,alignItems:"center"}}>
+            <span style={{fontSize:20}}>📅</span>
+            <div><div style={{fontSize:11,opacity:.8}}>다음 수업</div><div style={{fontSize:15,fontWeight:800}}>{nxt.date} ({student.schedule?.[0]?.day}요일 {student.schedule?.[0]?.time})</div></div>
+          </div>}
+        </div>
+      </div>
+      <div style={{background:"#fff",borderBottom:"1px solid #f1f5f9",position:"sticky",top:0,zIndex:50}}>
+        <div style={{maxWidth:520,margin:"0 auto",display:"flex",padding:"0 16px"}}>
+          {[["feed","📢 공지"],["homework","✅ 숙제"],["calendar","📅 캘린더"],["words","📚 단어"]].map(([k,l])=>(
+            <button key={k} onClick={()=>setTab(k)} style={{flex:1,padding:"13px 2px",border:"none",background:"transparent",fontWeight:700,fontSize:13,cursor:"pointer",color:tab===k?"#007FFF":"#94a3b8",borderBottom:`2.5px solid ${tab===k?"#007FFF":"transparent"}`}}>{l}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{maxWidth:520,margin:"0 auto",padding:"20px 16px"}}>
+        {tab==="feed"&&<Feed student={student} lessons={lessons} isParent={false}/>}
+        {tab==="homework"&&(
+          <div>
+            <div style={{background:"#fff",borderRadius:20,padding:20,marginBottom:16,border:"1.5px solid #e2e8f0"}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:10}}>
+                <span style={{fontSize:16,fontWeight:800,color:"#1e293b"}}>숙제 체크리스트</span>
+                <span style={{fontSize:14,color:"#007FFF",fontWeight:700}}>{prog}%</span>
+              </div>
+              <div style={{height:8,background:"#e2e8f0",borderRadius:10,marginBottom:16}}><div style={{height:"100%",width:`${prog}%`,background:"linear-gradient(90deg,#007FFF,#89CFF0)",borderRadius:10,transition:"width .4s"}}/></div>
+              {hw.map(h=>(
+                <div key={h.id} style={{padding:"12px 14px",background:h.done?"#f0fdf4":"#F0F8FF",borderRadius:14,marginBottom:8,border:`1.5px solid ${h.done?"#90EE90":"#e2e8f0"}`}}>
+                  <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:h.done?0:8}}>
+                    <div onClick={()=>onUpdateHomework(hw.map(x=>x.id===h.id?{...x,done:!x.done}:x))} style={{width:24,height:24,borderRadius:8,border:`2px solid ${h.done?"#2E8B57":"#cbd5e1"}`,background:h.done?"#2E8B57":"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",flexShrink:0}}>
+                      {h.done&&<span style={{color:"#fff",fontSize:14,fontWeight:900}}>✓</span>}
+                    </div>
+                    <span style={{fontSize:14,color:h.done?"#2E8B57":"#374151",textDecoration:h.done?"line-through":"none",flex:1}}>{h.text}</span>
+                  </div>
+                  {!h.done&&<div style={{display:"flex",alignItems:"center",gap:10,paddingLeft:36}}>
+                    <span style={{fontSize:12,color:"#94a3b8"}}>완료:</span>
+                    <input type="number" min="0" max={h.total} value={h.completed||0} onChange={e=>onUpdateHomework(hw.map(x=>x.id===h.id?{...x,completed:Number(e.target.value)}:x))} style={{width:60,padding:"4px 8px",borderRadius:8,border:"1.5px solid #e2e8f0",fontSize:13,textAlign:"center"}}/>
+                    <span style={{fontSize:12,color:"#94a3b8"}}>/ {h.total}</span>
+                    <div style={{flex:1,height:6,background:"#e2e8f0",borderRadius:10}}><div style={{height:"100%",width:`${h.total?Math.min((h.completed||0)/h.total*100,100):0}%`,background:"#007FFF",borderRadius:10}}/></div>
+                  </div>}
+                </div>
+              ))}
+              {hw.length===0&&<div style={{textAlign:"center",padding:"20px 0",color:"#94a3b8",fontSize:14}}>숙제가 없어요 🎉</div>}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+              {[["📝 숙제 등급",student.homework_grade],["📖 단어 등급",student.word_grade]].map(([l,s])=>(
+                <div key={l} style={{background:"#fff",borderRadius:16,padding:18,textAlign:"center",border:"1.5px solid #e2e8f0"}}>
+                  <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>{l}</div><GB score={s} size="lg"/>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {tab==="calendar"&&<Cal lessons={lessons} accentColor="#007FFF"/>}
+        {tab==="words"&&<WordBook words={student.wrong_words||[]} onUpdate={onUpdateWords} isTeacher={false}/>}
+      </div>
+    </div>
+  );
+};
+
+// ═══ 학부모 페이지 ═══
+const ParentPage=({student,lessons=[]})=>{
+  const[tab,setTab]=useState("feed");
+  const comp=lessons.filter(l=>l.status==="수업완료").length,tot=lessons.length;
+  return(
+    <div style={{paddingBottom:40}}>
+      <div style={{background:"linear-gradient(135deg,#89CFF0,#92E1FF)",padding:"28px 20px 20px",color:"#fff"}}>
+        <div style={{maxWidth:520,margin:"0 auto"}}>
+          <div style={{fontSize:13,opacity:.8,marginBottom:4}}>학부모 페이지</div>
+          <div style={{fontSize:24,fontWeight:900}}>{student.name} 학부모님</div>
+          <div style={{fontSize:13,opacity:.85,marginTop:2}}>{student.parent_name}</div>
+          <div style={{marginTop:14,background:"rgba(255,255,255,.2)",borderRadius:14,padding:"12px 16px"}}>
+            <div style={{fontSize:12,opacity:.8,marginBottom:6}}>수업 진행률</div>
+            <div style={{display:"flex",alignItems:"center",gap:12}}>
+              <div style={{flex:1,height:8,background:"rgba(255,255,255,.3)",borderRadius:10}}><div style={{height:"100%",width:`${tot?comp/tot*100:0}%`,background:"#fff",borderRadius:10}}/></div>
+              <span style={{fontWeight:900,fontSize:16}}>{comp}/{tot}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style={{background:"#fff",borderBottom:"1px solid #f1f5f9",position:"sticky",top:0,zIndex:50}}>
+        <div style={{maxWidth:520,margin:"0 auto",display:"flex",padding:"0 16px"}}>
+          {[["feed","📢 공지"],["calendar","📅 캘린더"],["records","📋 기록"],["fee","💰 수업료"]].map(([k,l])=>(
+            <button key={k} onClick={()=>setTab(k)} style={{flex:1,padding:"13px 2px",border:"none",background:"transparent",fontWeight:700,fontSize:12,cursor:"pointer",color:tab===k?"#89CFF0":"#94a3b8",borderBottom:`2.5px solid ${tab===k?"#89CFF0":"transparent"}`}}>{l}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{maxWidth:520,margin:"0 auto",padding:"20px 16px"}}>
+        {tab==="feed"&&<Feed student={student} lessons={lessons} isParent={true}/>}
+        {tab==="calendar"&&<Cal lessons={lessons} accentColor="#89CFF0"/>}
+        {tab==="records"&&(
+          <div>{lessons.filter(l=>l.published).sort((a,b)=>b.date.localeCompare(a.date)).map(l=>{const c=SM[l.status];return(
+            <div key={l.id} style={{background:"#fff",borderRadius:16,padding:18,marginBottom:12,border:"1.5px solid #e2e8f0"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:l.content?8:0}}>
+                <span style={{fontSize:15,fontWeight:700,color:"#1e293b"}}>{l.date}</span>
+                <span style={{fontSize:12,background:c.bg,color:c.color,padding:"3px 10px",borderRadius:20,fontWeight:700}}>{l.status}</span>
+              </div>
+              {l.content&&<p style={{margin:"4px 0 8px",fontSize:13,color:"#64748b",lineHeight:1.5}}>{l.content}</p>}
+              <div style={{display:"flex",gap:10}}>
+                {l.homework_grade!=null&&<><span style={{fontSize:11,color:"#94a3b8"}}>숙제</span><GB score={l.homework_grade} size="sm"/></>}
+                {l.word_grade!=null&&<><span style={{fontSize:11,color:"#94a3b8"}}>단어</span><GB score={l.word_grade} size="sm"/></>}
+              </div>
+            </div>
+          );})}</div>
+        )}
+        {tab==="fee"&&(
+          <div>
+            <div style={{fontSize:15,fontWeight:800,color:"#1e293b",marginBottom:16}}>💰 수업료 안내</div>
+            {(()=>{const fee=student.fee||{};const payments=fee.payments||[];const unpaid=payments.filter(p=>!p.paidAt);return(<>
+              {unpaid.map(p=>(
+                <div key={p.id} style={{background:"#fef9c3",borderRadius:16,padding:20,marginBottom:16,border:"1.5px solid #fde68a"}}>
+                  <div style={{fontSize:14,fontWeight:800,color:"#92400e",marginBottom:4}}>⚠️ {p.month} 수업료 미납</div>
+                  <div style={{fontSize:24,fontWeight:900,color:"#92400e"}}>₩{fmt(p.amount)}</div>
+                </div>
+              ))}
+              <div style={{background:"linear-gradient(135deg,#E8F4FF,#f5f3ff)",borderRadius:18,padding:22,marginBottom:16,border:"1.5px solid #89CFF0"}}>
+                <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:14}}>📋 월 수업료</div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:14}}>
+                  {[["시급",`₩${fmt(fee.hourlyRate)}`],["수업시간",`${fee.hoursPerLesson}h`],["월 회차",`${fee.lessonsPerMonth}회`]].map(([l,v])=>(
+                    <div key={l} style={{background:"#fff",borderRadius:12,padding:12,textAlign:"center"}}><div style={{fontSize:11,color:"#007FFF",fontWeight:700,marginBottom:4}}>{l}</div><div style={{fontSize:15,fontWeight:900,color:"#1e293b"}}>{v}</div></div>
+                  ))}
+                </div>
+                <div style={{background:"#fff",borderRadius:12,padding:"14px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  <span style={{fontSize:14,color:"#64748b",fontWeight:600}}>월 수업료</span>
+                  <span style={{fontSize:24,fontWeight:900,color:"#007FFF"}}>₩{fmt(calcM(fee))}</span>
+                </div>
+              </div>
+              {fee.bankAccount&&(
+                <div style={{background:"#fff",borderRadius:18,padding:22,border:"1.5px solid #e2e8f0"}}>
+                  <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:14}}>🏦 납부 계좌</div>
+                  <div style={{background:"#E8F4FF",borderRadius:14,padding:18,border:"1px solid #92E1FF"}}>
+                    <div style={{fontSize:16,fontWeight:800,color:"#005BBB",marginBottom:4}}>{fee.bankName}</div>
+                    <div style={{fontSize:20,fontFamily:"monospace",fontWeight:900,color:"#1e293b",marginBottom:4}}>{fee.bankAccount}</div>
+                    <div style={{fontSize:14,color:"#64748b"}}>예금주: <strong>{fee.bankHolder}</strong></div>
+                  </div>
+                  <div style={{fontSize:12,color:"#94a3b8",marginTop:12,textAlign:"center"}}>납부 완료 후 선생님께 알려주세요 🙏</div>
+                </div>
+              )}
+            </>);})()}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+// ═══ 수업 폼 ═══
+const LFrm=({data,setData,onSave,onCancel,loading})=>(
+  <div>
+    <Inp label="날짜" type="date" value={data.date||""} onChange={e=>setData({...data,date:e.target.value})}/>
+    <div style={{marginBottom:14}}>
+      <label style={{fontSize:13,color:"#64748b",fontWeight:600}}>상태</label>
+      <div style={{display:"flex",gap:8,marginTop:6,flexWrap:"wrap"}}>{LS.map(s=>{const c=SM[s];return<button key={s} onClick={()=>setData({...data,status:s})} style={{padding:"6px 14px",borderRadius:20,border:`1.5px solid ${data.status===s?c.color:"#e2e8f0"}`,background:data.status===s?c.bg:"#fff",color:data.status===s?c.color:"#64748b",fontWeight:700,cursor:"pointer",fontSize:13}}>{s}</button>;})}
+      </div>
+    </div>
+    <div style={{marginBottom:14}}>
+      <label style={{fontSize:13,color:"#64748b",fontWeight:600}}>수업 내용</label>
+      <textarea value={data.content||""} onChange={e=>setData({...data,content:e.target.value})} rows={3} style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",marginTop:5,fontSize:14,boxSizing:"border-box",fontFamily:"inherit"}}/>
+    </div>
+    <div style={{display:"flex",gap:10,marginBottom:14}}>
+      {[["숙제 점수","homework_grade"],["단어 점수","word_grade"]].map(([lbl,key])=>(
+        <div key={key} style={{flex:1}}>
+          <label style={{fontSize:13,color:"#64748b",fontWeight:600}}>{lbl}</label>
+          <div style={{display:"flex",gap:6,marginTop:5}}>
+            <input type="number" min="0" max="100" value={data[key]==="F"||data[key]===null||data[key]===undefined?"":data[key]} onChange={e=>setData({...data,[key]:e.target.value===""?null:Number(e.target.value)})} style={{flex:1,padding:"9px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+            <button onClick={()=>setData({...data,[key]:"F"})} style={{fontSize:12,padding:"0 8px",borderRadius:10,border:"1.5px solid #fecaca",background:"#fef2f2",color:"#ef4444",fontWeight:700,cursor:"pointer"}}>F</button>
+          </div>
+        </div>
+      ))}
+    </div>
+    <div style={{display:"flex",alignItems:"center",gap:12,padding:"12px 16px",background:"#fffbeb",borderRadius:12,border:"1px solid #fde68a",marginBottom:16}}>
+      <input type="checkbox" checked={!!data.published} onChange={e=>setData({...data,published:e.target.checked})} style={{width:18,height:18,accentColor:"#f59e0b",cursor:"pointer"}}/>
+      <span style={{fontSize:14,color:"#92400e",fontWeight:600}}>📢 학생·학부모 페이지에 공개</span>
+    </div>
+    <div style={{display:"flex",gap:10}}>
+      <button onClick={onCancel} style={{flex:1,padding:12,borderRadius:12,border:"1.5px solid #e2e8f0",background:"#F0F8FF",color:"#64748b",fontWeight:700,cursor:"pointer",fontSize:14}}>취소</button>
+      <button onClick={()=>onSave(data)} disabled={loading} style={{flex:2,padding:12,borderRadius:12,border:"none",background:"#007FFF",color:"#fff",fontWeight:800,cursor:"pointer",fontSize:14,opacity:loading?.7:1}}>{loading?"저장 중...":"저장"}</button>
+    </div>
+  </div>
+);
+
+// ═══ 학생 상세 ═══
+const StudentDetail=({student,teacherId,onBack,onStudentUpdate})=>{
+  const[tab,setTab]=useState("overview");
+  const[lessons,setLessons]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[saving,setSaving]=useState(false);
+  const[eL,setEL]=useState(null);const[showNew,setShowNew]=useState(false);
+  const[nL,setNL]=useState({date:"",status:"수업예정",content:"",homework_grade:null,word_grade:null,published:false});
+  const[nHW,setNHW]=useState("");const[toast,setToast]=useState(null);
+  const[editS,setEditS]=useState(false);const[tS,setTS]=useState(student.schedule||[]);
+  const[nd,setND]=useState("월");const[nt,setNT]=useState("16:00");const[ndur,setNDur]=useState(90);
+  const[lessonSort,setLessonSort]=useState("desc");
+  const[lessonMonth,setLessonMonth]=useState(null);
+
+  const showToast=(msg,type="success")=>{setToast({msg,type});setTimeout(()=>setToast(null),2500);};
+
+  useEffect(()=>{loadLessons();},[student.id]);
+  const loadLessons=async()=>{
+    setLoading(true);
+    const{data}=await sb.from("lessons").select("*").eq("student_id",student.id).order("date",{ascending:false});
+    setLessons(data||[]);setLoading(false);
+  };
+
+  const saveLesson=async(l)=>{
+    setSaving(true);
+    const payload={student_id:student.id,teacher_id:teacherId,date:l.date,status:l.status,content:l.content||"",homework_grade:l.homework_grade,word_grade:l.word_grade,published:!!l.published};
+    if(l.id&&!String(l.id).startsWith("new")){
+      await sb.from("lessons").update(payload).eq("id",l.id);
+    } else {
+      await sb.from("lessons").insert(payload);
+    }
+    // 학생 최신 등급 업데이트
+    if(l.status==="수업완료"){
+      const upd={};
+      if(l.homework_grade!=null)upd.homework_grade=l.homework_grade;
+      if(l.word_grade!=null)upd.word_grade=l.word_grade;
+      if(Object.keys(upd).length){await sb.from("students").update(upd).eq("id",student.id);onStudentUpdate({...student,...upd});}
+    }
+    showToast("저장됐어요!");await loadLessons();setEL(null);setShowNew(false);setSaving(false);
+  };
+
+  const saveStudent=async(updates)=>{
+    setSaving(true);
+    await sb.from("students").update(updates).eq("id",student.id);
+    onStudentUpdate({...student,...updates});
+    showToast("저장됐어요!");setSaving(false);
+  };
+
+  const addHW=async()=>{
+    if(!nHW.trim())return;
+    const hw=[...(student.homework||[]),{id:Date.now(),text:nHW.trim(),done:false,total:1,completed:0}];
+    await saveStudent({homework:hw});setNHW("");
+  };
+
+  const hs=calcHWScore(student.homework||[]);
+  const tabs=[["overview","개요"],["textbook","📚 교재"],["homework","숙제"],["lessons","수업기록"],["schedule","일정"],["calendar","캘린더"],["words","오답단어"]];
+
+  // 교재 state
+  const[newBook,setNewBook]=useState({title:"",publisher:"",currentChapter:""});
+  const[newChapter,setNewChapter]=useState({bookId:null,name:"",pages:""});
+  const[showBookForm,setShowBookForm]=useState(false);
+  const[expandedBook,setExpandedBook]=useState(null);
+
+  const addTextbook=async()=>{
+    if(!newBook.title.trim())return;
+    const books=[...(student.textbooks||[]),{id:Date.now(),title:newBook.title.trim(),publisher:newBook.publisher.trim(),currentChapter:newBook.currentChapter.trim(),chapters:[]}];
+    await saveStudent({textbooks:books});
+    setNewBook({title:"",publisher:"",currentChapter:""});setShowBookForm(false);
+  };
+
+  const addChapter=async(bookId)=>{
+    if(!newChapter.name.trim())return;
+    const books=(student.textbooks||[]).map(b=>b.id===bookId?{...b,chapters:[...(b.chapters||[]),{id:Date.now(),name:newChapter.name.trim(),pages:newChapter.pages.trim(),done:false}]}:b);
+    await saveStudent({textbooks:books});
+    setNewChapter({bookId:null,name:"",pages:""});
+  };
+
+  const toggleChapterDone=async(bookId,chapId)=>{
+    const books=(student.textbooks||[]).map(b=>b.id===bookId?{...b,chapters:(b.chapters||[]).map(c=>c.id===chapId?{...c,done:!c.done}:c)}:b);
+    await saveStudent({textbooks:books});
+  };
+
+  const removeChapter=async(bookId,chapId)=>{
+    const books=(student.textbooks||[]).map(b=>b.id===bookId?{...b,chapters:(b.chapters||[]).filter(c=>c.id!==chapId)}:b);
+    await saveStudent({textbooks:books});
+  };
+
+  const removeBook=async(bookId)=>{
+    if(!confirm("교재를 삭제할까요?"))return;
+    await saveStudent({textbooks:(student.textbooks||[]).filter(b=>b.id!==bookId)});
+  };
+
+  // 교재 목차에서 숙제 추가
+  const addHWFromChapter=async(book,chapter)=>{
+    const text=`[${book.title}] ${chapter.name}${chapter.pages?" p."+chapter.pages:""} 풀기`;
+    const hw=[...(student.homework||[]),{id:Date.now(),text,done:false,total:1,completed:0}];
+    await saveStudent({homework:hw});
+    showToast("숙제에 추가됐어요!");
+  };
+
+  return(
+    <div>
+      {toast&&<Toast msg={toast.msg} type={toast.type}/>}
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+        <button onClick={onBack} style={{background:"none",border:"none",color:"#007FFF",fontWeight:700,cursor:"pointer",fontSize:15,padding:0,display:"flex",alignItems:"center",gap:6}}>← 목록으로</button>
+        <button onClick={async()=>{
+          if(!confirm(`${student.name} 학생을 삭제할까요?\n수업 기록도 모두 삭제됩니다.`))return;
+          await sb.from("lessons").delete().eq("student_id",student.id);
+          await sb.from("students").delete().eq("id",student.id);
+          onBack();
+        }} style={{background:"#fef2f2",color:"#ef4444",border:"1.5px solid #fecaca",borderRadius:12,padding:"7px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>
+          🗑️ 학생 삭제
+        </button>
+      </div>
+
+      <div style={{background:"linear-gradient(135deg,#007FFF,#89CFF0)",borderRadius:22,padding:22,color:"#fff",marginBottom:18}}>
+        <div style={{fontSize:26,fontWeight:900}}>{student.name}</div>
+        <div style={{fontSize:13,opacity:.85,marginTop:2}}>{student.school} · {student.grade} <span style={{background:"rgba(255,255,255,.2)",padding:"2px 10px",borderRadius:20,fontSize:12,marginLeft:6}}>{student.level}위권</span></div>
+        <div style={{marginTop:10,display:"flex",gap:8,flexWrap:"wrap"}}>{(student.schedule||[]).map((sc,i)=><span key={i} style={{fontSize:12,background:"rgba(255,255,255,.22)",borderRadius:20,padding:"4px 12px",fontWeight:600}}>{sc.day} {sc.time} ({sc.duration}분)</span>)}</div>
+        <div style={{marginTop:8,fontSize:13,opacity:.8}}>학부모: {student.parent_name} · {student.parent_contact}</div>
+      </div>
+
+      <div style={{display:"flex",gap:5,marginBottom:18,overflowX:"auto",paddingBottom:2}}>
+        {tabs.map(([k,l])=><button key={k} onClick={()=>setTab(k)} style={{padding:"7px 12px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:12,whiteSpace:"nowrap",background:tab===k?"#007FFF":"#f1f5f9",color:tab===k?"#fff":"#64748b"}}>{l}</button>)}
+      </div>
+
+      {tab==="overview"&&(
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
+          {[["최근 숙제",student.homework_grade],["최근 단어",student.word_grade]].map(([l,s])=>(
+            <div key={l} style={{background:"#F0F8FF",borderRadius:16,padding:20,textAlign:"center",border:"1.5px solid #e2e8f0"}}><div style={{fontSize:12,color:"#94a3b8",marginBottom:10}}>{l}</div><GB score={s} size="lg"/></div>
+          ))}
+          {hs!==null&&<div style={{background:"#E8F4FF",borderRadius:16,padding:18,gridColumn:"1/-1",border:"1.5px solid #92E1FF"}}>
+            <div style={{fontSize:13,color:"#007FFF",fontWeight:600,marginBottom:6}}>📝 체크리스트 기반 숙제 점수</div>
+            <div style={{display:"flex",alignItems:"center",gap:12}}><GB score={hs} size="lg"/><span style={{fontSize:13,color:"#64748b"}}>완료 {(student.homework||[]).filter(h=>h.done).length}/{(student.homework||[]).length}개</span></div>
+          </div>}
+          {/* 진행 중 교재 */}
+          {(student.textbooks||[]).length>0&&(
+            <div style={{background:"#F0F8FF",borderRadius:16,padding:18,gridColumn:"1/-1",border:"1.5px solid #e2e8f0"}}>
+              <div style={{fontSize:13,color:"#94a3b8",fontWeight:600,marginBottom:12}}>📚 진행 중 교재</div>
+              {(student.textbooks||[]).map(b=>{
+                const done=(b.chapters||[]).filter(c=>c.done).length;
+                const total=(b.chapters||[]).length;
+                const pct=total?Math.round(done/total*100):0;
+                return(
+                  <div key={b.id} style={{background:"#fff",borderRadius:12,padding:"12px 14px",marginBottom:8,border:"1.5px solid #e2e8f0"}}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+                      <div>
+                        <div style={{fontSize:14,fontWeight:700,color:"#1e293b"}}>{b.title}</div>
+                        {b.currentChapter&&<div style={{fontSize:12,color:"#007FFF",fontWeight:600,marginTop:2}}>현재: {b.currentChapter}</div>}
+                      </div>
+                      <span style={{fontSize:13,fontWeight:800,color:"#007FFF"}}>{pct}%</span>
+                    </div>
+                    {total>0&&<div style={{height:6,background:"#e2e8f0",borderRadius:10}}><div style={{height:"100%",width:`${pct}%`,background:"#007FFF",borderRadius:10,transition:"width .4s"}}/></div>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div style={{background:"#F0F8FF",borderRadius:16,padding:18,gridColumn:"1/-1",border:"1.5px solid #e2e8f0"}}>
+            <div style={{fontSize:13,color:"#94a3b8",fontWeight:600,marginBottom:12}}>최근 수업</div>
+            {loading?<Spinner/>:lessons.slice(0,5).map(l=>{const c=SM[l.status];return(
+              <div key={l.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,padding:"8px 12px",background:"#fff",borderRadius:10}}>
+                <span style={{fontSize:13,color:"#475569",fontWeight:600}}>{l.date}</span>
+                <div style={{display:"flex",gap:8,alignItems:"center"}}>{l.published&&<span style={{fontSize:10,color:"#2E8B57",fontWeight:700}}>● 공개</span>}<span style={{fontSize:12,background:c.bg,color:c.color,padding:"3px 10px",borderRadius:20,fontWeight:700}}>{l.status}</span></div>
+              </div>
+            );})}
+          </div>
+        </div>
+      )}
+
+      {/* ═══ 교재 탭 ═══ */}
+      {tab==="textbook"&&(
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div style={{fontSize:15,fontWeight:800,color:"#1e293b"}}>📚 교재 & 목차</div>
+            <button onClick={()=>setShowBookForm(v=>!v)} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:12,padding:"8px 16px",fontWeight:700,cursor:"pointer",fontSize:13}}>+ 교재 추가</button>
+          </div>
+
+          {/* 교재 추가 폼 */}
+          {showBookForm&&(
+            <div style={{background:"#E8F4FF",borderRadius:16,padding:16,marginBottom:16,border:"1.5px solid #89CFF0"}}>
+              <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:12}}>새 교재</div>
+              <Inp label="교재명 *" value={newBook.title} onChange={e=>setNewBook({...newBook,title:e.target.value})} placeholder="예: Grammar in Use"/>
+              <Inp label="출판사" value={newBook.publisher} onChange={e=>setNewBook({...newBook,publisher:e.target.value})} placeholder="예: Cambridge"/>
+              <Inp label="현재 진행 단원" value={newBook.currentChapter} onChange={e=>setNewBook({...newBook,currentChapter:e.target.value})} placeholder="예: Chapter 5 - 현재완료"/>
+              <div style={{display:"flex",gap:8}}>
+                <button onClick={()=>setShowBookForm(false)} style={{flex:1,padding:10,borderRadius:10,border:"1.5px solid #e2e8f0",background:"#fff",color:"#64748b",fontWeight:700,cursor:"pointer"}}>취소</button>
+                <button onClick={addTextbook} style={{flex:2,padding:10,borderRadius:10,border:"none",background:"#007FFF",color:"#fff",fontWeight:700,cursor:"pointer"}}>추가</button>
+              </div>
+            </div>
+          )}
+
+          {/* 교재 목록 */}
+          {(student.textbooks||[]).length===0&&(
+            <div style={{textAlign:"center",padding:"40px 0",color:"#94a3b8"}}>
+              <div style={{fontSize:40,marginBottom:12}}>📚</div>
+              <div style={{fontSize:15,fontWeight:600}}>교재를 추가해주세요</div>
+              <div style={{fontSize:13,marginTop:4}}>목차를 등록하면 숙제 탭에서 원클릭으로 추가할 수 있어요</div>
+            </div>
+          )}
+
+          {(student.textbooks||[]).map(book=>{
+            const done=(book.chapters||[]).filter(c=>c.done).length;
+            const total=(book.chapters||[]).length;
+            const pct=total?Math.round(done/total*100):0;
+            const isExpanded=expandedBook===book.id;
+            return(
+              <div key={book.id} style={{background:"#fff",borderRadius:18,border:"1.5px solid #e2e8f0",overflow:"hidden",marginBottom:14}}>
+                {/* 교재 헤더 */}
+                <div style={{padding:"16px 18px",background:"linear-gradient(135deg,#E8F4FF,#f0f9ff)"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:17,fontWeight:800,color:"#1e293b"}}>{book.title}</div>
+                      {book.publisher&&<div style={{fontSize:12,color:"#94a3b8",marginTop:2}}>{book.publisher}</div>}
+                      {book.currentChapter&&(
+                        <div style={{marginTop:6,background:"#007FFF",color:"#fff",fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:20,display:"inline-block"}}>
+                          📍 현재: {book.currentChapter}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{display:"flex",gap:6}}>
+                      <button onClick={()=>setExpandedBook(isExpanded?null:book.id)} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"6px 12px",fontWeight:700,cursor:"pointer",fontSize:12}}>
+                        {isExpanded?"접기":"목차 보기"} ({total})
+                      </button>
+                      <button onClick={()=>removeBook(book.id)} style={{background:"#fef2f2",color:"#ef4444",border:"1px solid #fecaca",borderRadius:10,padding:"6px 10px",cursor:"pointer",fontSize:14}}>🗑️</button>
+                    </div>
+                  </div>
+                  {/* 진행률 바 */}
+                  {total>0&&(
+                    <div style={{marginTop:10}}>
+                      <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#94a3b8",marginBottom:4}}>
+                        <span>진도 {done}/{total} 단원</span><span>{pct}%</span>
+                      </div>
+                      <div style={{height:6,background:"#e2e8f0",borderRadius:10}}><div style={{height:"100%",width:`${pct}%`,background:"#007FFF",borderRadius:10,transition:"width .4s"}}/></div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 목차 목록 */}
+                {isExpanded&&(
+                  <div style={{padding:"14px 18px"}}>
+                    {/* 목차 추가 */}
+                    <div style={{background:"#F0F8FF",borderRadius:12,padding:12,marginBottom:12,border:"1.5px dashed #89CFF0"}}>
+                      <div style={{fontSize:12,fontWeight:700,color:"#007FFF",marginBottom:8}}>+ 목차 추가</div>
+                      <div style={{display:"flex",gap:8,marginBottom:8}}>
+                        <input value={newChapter.bookId===book.id?newChapter.name:""} onChange={e=>setNewChapter({bookId:book.id,name:e.target.value,pages:newChapter.bookId===book.id?newChapter.pages:""})}
+                          placeholder="단원명 (예: Chapter 5 현재완료)" style={{flex:2,padding:"8px 10px",borderRadius:10,border:"1.5px solid #89CFF0",fontSize:13}}/>
+                        <input value={newChapter.bookId===book.id?newChapter.pages:""} onChange={e=>setNewChapter({...newChapter,bookId:book.id,pages:e.target.value})}
+                          placeholder="페이지 (예: 45-52)" style={{flex:1,padding:"8px 10px",borderRadius:10,border:"1.5px solid #89CFF0",fontSize:13}}/>
+                      </div>
+                      <button onClick={()=>addChapter(book.id)} style={{width:"100%",background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"8px 0",fontWeight:700,cursor:"pointer",fontSize:13}}>추가</button>
+                    </div>
+
+                    {/* 목차 리스트 */}
+                    {(book.chapters||[]).length===0&&(
+                      <div style={{textAlign:"center",padding:"20px 0",color:"#94a3b8",fontSize:13}}>목차를 추가해주세요</div>
+                    )}
+                    {(book.chapters||[]).map((ch,ci)=>(
+                      <div key={ch.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:ch.done?"#f0fdf4":"#fff",borderRadius:12,marginBottom:6,border:`1.5px solid ${ch.done?"#90EE90":"#e2e8f0"}`}}>
+                        <input type="checkbox" checked={ch.done} onChange={()=>toggleChapterDone(book.id,ch.id)} style={{width:18,height:18,cursor:"pointer",accentColor:"#2E8B57"}}/>
+                        <div style={{flex:1}}>
+                          <div style={{fontSize:13,fontWeight:600,color:ch.done?"#2E8B57":"#1e293b",textDecoration:ch.done?"line-through":"none"}}>{ch.name}</div>
+                          {ch.pages&&<div style={{fontSize:11,color:"#94a3b8"}}>p. {ch.pages}</div>}
+                        </div>
+                        {/* 숙제에 추가 버튼 */}
+                        <button onClick={()=>addHWFromChapter(book,ch)}
+                          style={{background:"#E8F4FF",color:"#007FFF",border:"1px solid #89CFF0",borderRadius:8,padding:"5px 10px",fontWeight:700,cursor:"pointer",fontSize:11,whiteSpace:"nowrap"}}>
+                          📝 숙제추가
+                        </button>
+                        <button onClick={()=>removeChapter(book.id,ch.id)} style={{background:"none",border:"none",color:"#fca5a5",cursor:"pointer",fontSize:16}}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab==="homework"&&(
+        <div>
+          {/* 교재 목차에서 빠른 추가 */}
+          {(student.textbooks||[]).length>0&&(
+            <div style={{background:"#E8F4FF",borderRadius:16,padding:14,marginBottom:14,border:"1.5px solid #89CFF0"}}>
+              <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:10}}>📚 교재에서 숙제 추가</div>
+              {(student.textbooks||[]).map(book=>(
+                <div key={book.id} style={{marginBottom:10}}>
+                  <div style={{fontSize:12,fontWeight:700,color:"#475569",marginBottom:6}}>📖 {book.title}</div>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                    {(book.chapters||[]).filter(c=>!c.done).map(ch=>(
+                      <button key={ch.id} onClick={()=>addHWFromChapter(book,ch)}
+                        style={{padding:"6px 12px",borderRadius:20,background:"#fff",border:"1.5px solid #89CFF0",color:"#007FFF",fontWeight:600,cursor:"pointer",fontSize:12,textAlign:"left"}}>
+                        + {ch.name}{ch.pages?` p.${ch.pages}`:""}
+                      </button>
+                    ))}
+                    {(book.chapters||[]).filter(c=>!c.done).length===0&&(
+                      <span style={{fontSize:12,color:"#94a3b8"}}>완료된 목차만 있어요 ✓</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 빠른 템플릿 추가 */}
+          <div style={{background:"#F0F8FF",borderRadius:16,padding:14,marginBottom:14,border:"1.5px solid #e2e8f0"}}>
+            <div style={{fontSize:12,fontWeight:700,color:"#64748b",marginBottom:10}}>⚡ 빠른 추가</div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:10}}>
+              {["단어 외우기","오답 정리","독해 지문","문법 복습","받아쓰기","영작 연습"].map(t=>(
+                <button key={t} onClick={async()=>{
+                  const hw=[...(student.homework||[]),{id:Date.now(),text:t,done:false,total:1,completed:0}];
+                  await saveStudent({homework:hw});
+                }} style={{padding:"6px 12px",borderRadius:20,background:"#fff",border:"1.5px solid #e2e8f0",color:"#64748b",fontWeight:600,cursor:"pointer",fontSize:12}}>+ {t}</button>
+              ))}
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <input value={nHW} onChange={e=>setNHW(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addHW()} placeholder="직접 입력..." style={{flex:1,padding:"9px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+              <button onClick={addHW} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"9px 16px",fontWeight:700,cursor:"pointer"}}>추가</button>
+            </div>
+          </div>
+
+          {/* 체크리스트 */}
+          {(student.homework||[]).map(h=>(
+            <div key={h.id} style={{padding:"12px 14px",background:h.done?"#f0fdf4":"#F0F8FF",borderRadius:14,marginBottom:8,border:`1.5px solid ${h.done?"#90EE90":"#e2e8f0"}`}}>
+              <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:h.done?0:10}}>
+                <input type="checkbox" checked={h.done} onChange={()=>saveStudent({homework:(student.homework||[]).map(x=>x.id===h.id?{...x,done:!x.done,completed:!x.done?x.total:x.completed}:x)})} style={{width:18,height:18,cursor:"pointer",accentColor:"#2E8B57"}}/>
+                <span style={{flex:1,fontSize:14,color:h.done?"#2E8B57":"#374151",textDecoration:h.done?"line-through":"none"}}>{h.text}</span>
+                <button onClick={()=>saveStudent({homework:(student.homework||[]).filter(x=>x.id!==h.id)})} style={{background:"none",border:"none",color:"#ef4444",cursor:"pointer",fontSize:16,opacity:.6}}>✕</button>
+              </div>
+              {!h.done&&<div style={{display:"flex",alignItems:"center",gap:10,paddingLeft:30}}>
+                <span style={{fontSize:12,color:"#94a3b8"}}>완료:</span>
+                <input type="number" min="0" max={h.total} value={h.completed||0} onChange={e=>saveStudent({homework:(student.homework||[]).map(x=>x.id===h.id?{...x,completed:Number(e.target.value)}:x)})} style={{width:60,padding:"4px 8px",borderRadius:8,border:"1.5px solid #e2e8f0",fontSize:13,textAlign:"center"}}/>
+                <span style={{fontSize:12,color:"#94a3b8"}}>/</span>
+                <input type="number" min="1" value={h.total||1} onChange={e=>saveStudent({homework:(student.homework||[]).map(x=>x.id===h.id?{...x,total:Number(e.target.value)}:x)})} style={{width:60,padding:"4px 8px",borderRadius:8,border:"1.5px solid #e2e8f0",fontSize:13,textAlign:"center"}}/>
+                <div style={{flex:1,height:6,background:"#e2e8f0",borderRadius:10}}><div style={{height:"100%",width:`${h.total?Math.min((h.completed||0)/h.total*100,100):0}%`,background:"#007FFF",borderRadius:10}}/></div>
+              </div>}
+            </div>
+          ))}
+
+          {/* 자동 계산 점수 + 등급 반영 */}
+          {hs!==null&&(
+            <div style={{background:"#E8F4FF",borderRadius:16,padding:18,marginTop:12,border:"1.5px solid #92E1FF"}}>
+              <div style={{fontSize:13,color:"#007FFF",fontWeight:700,marginBottom:12}}>📊 체크리스트 기반 자동 점수</div>
+              <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:14}}>
+                <GB score={hs} size="lg"/>
+                <div style={{fontSize:13,color:"#64748b"}}>
+                  완료 {(student.homework||[]).filter(h=>h.done).length}/{(student.homework||[]).length}항목
+                  <br/><span style={{fontSize:11,color:"#94a3b8"}}>미완료 항목은 분량 비율로 계산</span>
+                </div>
+              </div>
+              {/* 숙제 등급 직접 수정 + 반영 버튼 */}
+              <div style={{background:"#fff",borderRadius:12,padding:"14px 16px",border:"1px solid #89CFF0"}}>
+                <div style={{fontSize:13,color:"#64748b",fontWeight:600,marginBottom:10}}>
+                  ✏️ 수업 중 확인 후 최종 숙제 등급 입력
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+                  <input type="number" min="0" max="100"
+                    value={student.homework_grade==="F"||!student.homework_grade?"":student.homework_grade}
+                    onChange={e=>saveStudent({homework_grade:e.target.value===""?null:Number(e.target.value)})}
+                    style={{width:80,padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:16,textAlign:"center"}}/>
+                  <button onClick={()=>saveStudent({homework_grade:"F"})}
+                    style={{background:"#fef2f2",color:"#ef4444",border:"1.5px solid #fecaca",borderRadius:10,padding:"8px 12px",fontWeight:700,cursor:"pointer",fontSize:13}}>F</button>
+                  <button onClick={()=>saveStudent({homework_grade:hs})}
+                    style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"8px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>자동점수 반영</button>
+                  <GB score={student.homework_grade}/>
+                </div>
+                {/* 오늘 수업에 반영 */}
+                {lessons.length>0&&(()=>{
+                  const todayLesson=lessons.find(l=>l.date===todayStr())||lessons[0];
+                  return(
+                    <button onClick={async()=>{
+                      if(!todayLesson)return;
+                      const grade=student.homework_grade||hs;
+                      await sb.from("lessons").update({homework_grade:grade}).eq("id",todayLesson.id);
+                      await loadLessons();
+                      showToast(`${todayLesson.date} 수업에 숙제 등급 반영 완료!`);
+                    }} style={{width:"100%",background:"#2E8B57",color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:700,cursor:"pointer",fontSize:14}}>
+                      📋 {lessons[0]?.date} 수업 기록에 반영
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
+          {/* 단어 등급 */}
+          <div style={{background:"#F0F8FF",borderRadius:16,padding:18,marginTop:12,border:"1.5px solid #e2e8f0"}}>
+            <div style={{fontSize:13,color:"#94a3b8",fontWeight:600,marginBottom:12}}>📖 단어 등급</div>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <input type="number" min="0" max="100" value={student.word_grade==="F"||!student.word_grade?"":student.word_grade} onChange={e=>saveStudent({word_grade:e.target.value===""?null:Number(e.target.value)})} style={{width:76,padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+              <button onClick={()=>saveStudent({word_grade:"F"})} style={{background:"#fef2f2",color:"#ef4444",border:"1.5px solid #fecaca",borderRadius:10,padding:"8px 12px",fontWeight:700,cursor:"pointer",fontSize:13}}>F</button>
+              <GB score={student.word_grade}/>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab==="lessons"&&(
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <button onClick={()=>{setNL({date:"",status:"수업예정",content:"",homework_grade:null,word_grade:null,published:false});setShowNew(true);}} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:12,padding:"10px 18px",fontWeight:700,cursor:"pointer",fontSize:14}}>+ 수업 추가</button>
+            <div style={{display:"flex",gap:6}}>
+              {/* 정렬 */}
+              <button onClick={()=>setLessonSort(s=>s==="desc"?"asc":"desc")}
+                style={{background:"#F0F8FF",color:"#007FFF",border:"1.5px solid #89CFF0",borderRadius:10,padding:"7px 12px",fontWeight:700,cursor:"pointer",fontSize:12}}>
+                {lessonSort==="desc"?"최신순 ↓":"오래된순 ↑"}
+              </button>
+            </div>
+          </div>
+
+          {/* 월 필터 */}
+          {(()=>{
+            const months=[...new Set(lessons.map(l=>l.date.slice(0,7)))].sort((a,b)=>b.localeCompare(a));
+            return months.length>1&&(
+              <div style={{display:"flex",gap:6,marginBottom:14,overflowX:"auto",paddingBottom:4}}>
+                <button onClick={()=>setLessonMonth(null)} style={{padding:"6px 14px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:12,whiteSpace:"nowrap",background:!lessonMonth?"#007FFF":"#f1f5f9",color:!lessonMonth?"#fff":"#64748b"}}>전체</button>
+                {months.map(m=>(
+                  <button key={m} onClick={()=>setLessonMonth(m)} style={{padding:"6px 14px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:12,whiteSpace:"nowrap",background:lessonMonth===m?"#007FFF":"#f1f5f9",color:lessonMonth===m?"#fff":"#64748b"}}>{m.replace("-","년 ")}월</button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {loading?<Spinner/>:(()=>{
+            let filtered=[...lessons];
+            if(lessonMonth)filtered=filtered.filter(l=>l.date.startsWith(lessonMonth));
+            if(lessonSort==="asc")filtered.sort((a,b)=>a.date.localeCompare(b.date));
+            return filtered.map(l=>{const c=SM[l.status];return(
+              <div key={l.id} style={{background:"#F0F8FF",borderRadius:16,padding:18,marginBottom:12,border:"1.5px solid #e2e8f0"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:l.content?8:0}}>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:15,fontWeight:700,color:"#1e293b"}}>{l.date}</span>
+                    <span style={{fontSize:12,background:c.bg,color:c.color,padding:"3px 10px",borderRadius:20,fontWeight:700}}>{l.status}</span>
+                    {l.published&&<span style={{fontSize:11,color:"#2E8B57",fontWeight:700,background:"#CCFFCC",padding:"2px 8px",borderRadius:20}}>● 공개</span>}
+                  </div>
+                  <button onClick={()=>setEL({...l})} style={{background:"#E8F4FF",color:"#007FFF",border:"none",borderRadius:10,padding:"6px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>편집</button>
+                </div>
+                {l.content&&<p style={{fontSize:13,color:"#64748b",margin:"4px 0 8px",lineHeight:1.5}}>{l.content}</p>}
+                <div style={{display:"flex",gap:12}}>{l.homework_grade!=null&&<><span style={{fontSize:11,color:"#94a3b8"}}>숙제</span><GB score={l.homework_grade} size="sm"/></>}{l.word_grade!=null&&<><span style={{fontSize:11,color:"#94a3b8"}}>단어</span><GB score={l.word_grade} size="sm"/></>}</div>
+              </div>
+            );});
+          })()}
+        </div>
+      )}
+
+      {tab==="schedule"&&(
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div style={{fontSize:15,fontWeight:800,color:"#1e293b"}}>수업 일정</div>
+            {!editS?<div style={{display:"flex",gap:8}}>
+              <button onClick={async()=>{
+                await generateMonthlyLessons(student.id,teacherId,student.schedule||[]);
+                await loadLessons();
+                showToast("이번 달 수업이 캘린더에 추가됐어요!");
+              }} style={{background:"#90EE90",color:"#1e293b",border:"none",borderRadius:12,padding:"8px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>📅 이번 달 생성</button>
+              <button onClick={()=>{setTS([...(student.schedule||[])]);setEditS(true);setND([]);}} style={{background:"#007FFF",color:"#fff",border:"none",borderRadius:12,padding:"8px 18px",fontWeight:700,cursor:"pointer",fontSize:14}}>편집</button>
+            </div>
+            :<div style={{display:"flex",gap:8}}>
+              <button onClick={()=>setEditS(false)} style={{background:"#f1f5f9",color:"#64748b",border:"none",borderRadius:12,padding:"8px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>취소</button>
+              <button onClick={async()=>{
+                await saveStudent({schedule:tS});
+                // 일정 변경 시 이번 달 수업 자동 재생성
+                await generateMonthlyLessons(student.id,teacherId,tS);
+                await loadLessons();
+                setEditS(false);
+                showToast("일정 저장 및 이번 달 수업 자동 생성 완료!");
+              }} style={{background:"#2E8B57",color:"#fff",border:"none",borderRadius:12,padding:"8px 14px",fontWeight:700,cursor:"pointer",fontSize:13}}>저장</button>
+            </div>}
+          </div>
+          {(!editS?student.schedule||[]:tS).map((sc,i)=>(
+            <div key={i} style={{display:"flex",alignItems:"center",gap:12,padding:"14px 16px",background:"#fff",borderRadius:14,marginBottom:8,border:"1.5px solid #e2e8f0"}}>
+              {editS?<>
+                <select value={sc.day} onChange={e=>setTS(tS.map((x,j)=>j===i?{...x,day:e.target.value}:x))} style={{padding:"6px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}>
+                  {WD.map(d=><option key={d} value={d}>{d}요일</option>)}
+                </select>
+                <input type="time" value={sc.time} onChange={e=>setTS(tS.map((x,j)=>j===i?{...x,time:e.target.value}:x))} style={{padding:"6px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+                <select value={sc.duration} onChange={e=>setTS(tS.map((x,j)=>j===i?{...x,duration:Number(e.target.value)}:x))} style={{width:80,padding:"6px 8px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:13}}>
+                  {[30,60,90,120,150,180].map(v=><option key={v} value={v}>{v}분</option>)}
+                </select>
+                <button onClick={()=>setTS(tS.filter((_,j)=>j!==i))} style={{marginLeft:"auto",background:"#fef2f2",border:"1px solid #fecaca",borderRadius:8,padding:"6px 10px",color:"#ef4444",fontWeight:700,cursor:"pointer",fontSize:12}}>− 삭제</button>
+              </>:<>
+                <div style={{width:36,height:36,borderRadius:12,background:"#E8F4FF",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,color:"#007FFF",fontSize:14}}>{sc.day}</div>
+                <div style={{flex:1}}><div style={{fontSize:15,fontWeight:700,color:"#1e293b"}}>{sc.day}요일 {sc.time}</div><div style={{fontSize:13,color:"#94a3b8"}}>{sc.duration}분</div></div>
+              </>}
+            </div>
+          ))}
+          {editS&&<div style={{background:"#F0F8FF",borderRadius:16,padding:16,border:"1.5px dashed #89CFF0",marginTop:8}}>
+            <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:10}}>+ 새 일정 추가</div>
+            <div style={{fontSize:12,color:"#64748b",fontWeight:600,marginBottom:6}}>요일 (복수 선택)</div>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+              {WD.map(d=>{
+                const selD=nd===d||Array.isArray(nd)&&nd.includes(d);
+                // nd를 배열로 관리
+                return(
+                  <button key={d} onClick={()=>{
+                    if(Array.isArray(nd)){setND(nd.includes(d)?nd.filter(x=>x!==d):[...nd,d]);}
+                    else{setND([d]);}
+                  }}
+                  style={{padding:"8px 12px",borderRadius:10,
+                    border:`2px solid ${Array.isArray(nd)&&nd.includes(d)?"#007FFF":"#e2e8f0"}`,
+                    background:Array.isArray(nd)&&nd.includes(d)?"#007FFF":"#fff",
+                    color:Array.isArray(nd)&&nd.includes(d)?"#fff":"#64748b",
+                    fontWeight:700,cursor:"pointer",fontSize:14,minWidth:42,transition:"all .15s"}}>{d}</button>
+                );
+              })}
+            </div>
+            {Array.isArray(nd)&&nd.length>0&&(
+              <div style={{fontSize:12,color:"#007FFF",fontWeight:600,marginBottom:8}}>선택: {WD.filter(d=>nd.includes(d)).join(", ")}요일</div>
+            )}
+            <div style={{display:"flex",gap:8,marginBottom:10}}>
+              <input type="time" value={nt} onChange={e=>setNT(e.target.value)} style={{flex:1,padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+              <select value={ndur} onChange={e=>setNDur(Number(e.target.value))} style={{width:80,padding:"8px 8px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:13}}>
+                {[30,60,90,120,150,180].map(v=><option key={v} value={v}>{v}분</option>)}
+              </select>
+            </div>
+            <button onClick={()=>{
+              const days=Array.isArray(nd)?nd:[nd];
+              if(!days.length)return;
+              const ordered=WD.filter(d=>days.includes(d));
+              setTS(prev=>[...prev,...ordered.map(d=>({day:d,time:nt,duration:ndur}))]);
+              setND([]);
+            }} style={{width:"100%",background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"9px 0",fontWeight:700,cursor:"pointer",fontSize:14}}>+ 일정 추가</button>
+          </div>}
+        </div>
+      )}
+
+      {tab==="calendar"&&<Cal lessons={lessons} accentColor="#007FFF"/>}
+      {tab==="words"&&<WordBook words={student.wrong_words||[]} onUpdate={w=>saveStudent({wrong_words:w})} isTeacher={true}/>}
+
+      {eL&&<Modal title="수업 기록 편집" onClose={()=>setEL(null)}><LFrm data={eL} setData={setEL} onSave={saveLesson} onCancel={()=>setEL(null)} loading={saving}/></Modal>}
+      {showNew&&<Modal title="새 수업 추가" onClose={()=>setShowNew(false)}><LFrm data={nL} setData={setNL} onSave={saveLesson} onCancel={()=>setShowNew(false)} loading={saving}/></Modal>}
+    </div>
+  );
+};
+// ═══ 이번 달 수업 자동 생성 ═══
+const generateMonthlyLessons=async(studentId,teacherId,schedule)=>{
+  if(!schedule||!schedule.length)return;
+  const now=new Date();
+  const year=now.getFullYear(),month=now.getMonth();
+  const daysInMonth=new Date(year,month+1,0).getDate();
+  const dayMap={"일":0,"월":1,"화":2,"수":3,"목":4,"금":5,"토":6};
+  const toInsert=[];
+  for(let d=1;d<=daysInMonth;d++){
+    const date=new Date(year,month,d);
+    const dow=date.getDay();
+    schedule.forEach(sc=>{
+      if(dayMap[sc.day]===dow){
+        const mm=String(month+1).padStart(2,"0"),dd=String(d).padStart(2,"0");
+        toInsert.push({student_id:studentId,teacher_id:teacherId,date:`${year}-${mm}-${dd}`,status:"수업예정",content:"",homework_grade:null,word_grade:null,published:false});
+      }
+    });
+  }
+  if(toInsert.length){
+    // 중복 방지: 이미 있는 날짜는 건너뜀
+    const{data:existing}=await sb.from("lessons").select("date").eq("student_id",studentId);
+    const existDates=new Set((existing||[]).map(l=>l.date));
+    const fresh=toInsert.filter(l=>!existDates.has(l.date));
+    if(fresh.length)await sb.from("lessons").insert(fresh);
+  }
+};
+
+// ═══ 학생 추가 모달 ═══
+const AddStudentModal=({teacherId,onClose,onAdd})=>{
+  const[form,setForm]=useState({name:"",school:"",grade:"",level:"중",student_contact:"",parent_name:"",parent_contact:""});
+  const[scheds,setScheds]=useState([]);
+  const[selDays,setSelDays]=useState([]); // 복수 선택된 요일들
+  const[time,setTime]=useState("16:00");
+  const[dur,setDur]=useState(90);
+  const[loading,setLoading]=useState(false);const[error,setError]=useState("");
+
+  const toggleDay=d=>setSelDays(prev=>prev.includes(d)?prev.filter(x=>x!==d):[...prev,d]);
+
+  const addScheds=()=>{
+    if(!selDays.length){setError("요일을 선택해주세요.");return;}
+    // 선택된 요일 순서대로 추가 (WD 순서 기준)
+    const ordered=WD.filter(d=>selDays.includes(d));
+    const newScheds=ordered.map(d=>({day:d,time,duration:dur}));
+    setScheds(prev=>[...prev,...newScheds]);
+    setSelDays([]);setError("");
+  };
+
+  const removeSchedule=i=>setScheds(prev=>prev.filter((_,j)=>j!==i));
+
+  const submit=async()=>{
+    if(!form.name.trim()){setError("학생 이름을 입력해주세요.");return;}
+    if(!form.student_contact||form.student_contact.length<4){setError("학생 전화번호를 입력해주세요.");return;}
+    setLoading(true);
+    const{data,error:err}=await sb.from("students").insert({
+      ...form,
+      teacher_id:teacherId,
+      schedule:scheds,
+      homework:[],homework_grade:null,word_grade:null,wrong_words:[],
+      fee:{hourlyRate:0,hoursPerLesson:1,lessonsPerMonth:4,bankName:"",bankAccount:"",bankHolder:"",payments:[]}
+    }).select().single();
+    if(err){setError("추가 실패: "+err.message);setLoading(false);return;}
+    // 이번 달 수업 자동 생성
+    if(scheds.length)await generateMonthlyLessons(data.id,teacherId,scheds);
+    onAdd(data);onClose();setLoading(false);
+  };
+
+  return(
+    <Modal title="학생 추가" onClose={onClose} maxW={480}>
+      {error&&<div style={{background:"#fef2f2",border:"1.5px solid #fecaca",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:13,color:"#dc2626",fontWeight:600}}>⚠️ {error}</div>}
+
+      {/* 학생 정보 */}
+      <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:10}}>📋 학생 정보</div>
+      {[["학생 이름","name"],["학교","school"],["학년","grade"],["학생 전화번호","student_contact"]].map(([l,k])=>(
+        <Inp key={k} label={l} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}
+          placeholder={k==="student_contact"?"010-0000-0000":""}/>
+      ))}
+      <div style={{marginBottom:14}}>
+        <label style={{fontSize:13,color:"#64748b",fontWeight:600}}>수준</label>
+        <select value={form.level} onChange={e=>setForm({...form,level:e.target.value})}
+          style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",marginTop:4,fontSize:14,boxSizing:"border-box"}}>
+          {["상","중상","중","중하","하"].map(v=><option key={v} value={v}>{v}위권</option>)}
+        </select>
+      </div>
+
+      {/* 학부모 정보 (선택) */}
+      <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:10,marginTop:4}}>👨‍👩‍👦 학부모 정보 <span style={{fontSize:11,color:"#94a3b8",fontWeight:400}}>(선택사항)</span></div>
+      {[["학부모 이름","parent_name"],["학부모 전화번호","parent_contact"]].map(([l,k])=>(
+        <Inp key={k} label={l} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}
+          placeholder={k==="parent_contact"?"010-0000-0000":""}/>
+      ))}
+
+      {/* 수업 일정 */}
+      <div style={{fontSize:13,fontWeight:700,color:"#007FFF",marginBottom:10,marginTop:4}}>📅 수업 일정</div>
+      <div style={{background:"#F0F8FF",borderRadius:14,padding:14,marginBottom:12,border:"1.5px solid #89CFF0"}}>
+        {/* 요일 복수 선택 */}
+        <div style={{fontSize:12,color:"#64748b",fontWeight:600,marginBottom:8}}>요일 (복수 선택 가능)</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+          {WD.map(d=>(
+            <button key={d} onClick={()=>toggleDay(d)}
+              style={{padding:"8px 12px",borderRadius:10,border:`2px solid ${selDays.includes(d)?"#007FFF":"#e2e8f0"}`,
+                background:selDays.includes(d)?"#007FFF":"#fff",
+                color:selDays.includes(d)?"#fff":"#64748b",
+                fontWeight:700,cursor:"pointer",fontSize:14,minWidth:42,transition:"all .15s"}}>
+              {d}
+            </button>
+          ))}
+        </div>
+        {selDays.length>0&&(
+          <div style={{fontSize:12,color:"#007FFF",fontWeight:600,marginBottom:8}}>
+            선택됨: {WD.filter(d=>selDays.includes(d)).join(", ")}요일
+          </div>
+        )}
+        {/* 시간 & 시간 */}
+        <div style={{display:"flex",gap:8,marginBottom:10}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,color:"#64748b",fontWeight:600,marginBottom:4}}>시작 시간</div>
+            <input type="time" value={time} onChange={e=>setTime(e.target.value)}
+              style={{width:"100%",padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}/>
+          </div>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,color:"#64748b",fontWeight:600,marginBottom:4}}>수업 시간 (분)</div>
+            <select value={dur} onChange={e=>setDur(Number(e.target.value))}
+              style={{width:"100%",padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:14}}>
+              {[30,60,90,120,150,180].map(v=><option key={v} value={v}>{v}분</option>)}
+            </select>
+          </div>
+        </div>
+        <button onClick={addScheds}
+          style={{width:"100%",background:"#007FFF",color:"#fff",border:"none",borderRadius:10,padding:"9px 0",fontWeight:700,cursor:"pointer",fontSize:14}}>
+          + 일정 추가
+        </button>
+      </div>
+
+      {/* 추가된 일정 목록 */}
+      {scheds.length>0&&(
+        <div style={{marginBottom:14}}>
+          <div style={{fontSize:12,color:"#64748b",fontWeight:600,marginBottom:8}}>추가된 일정</div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {scheds.map((s,i)=>(
+              <div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:"#E8F4FF",borderRadius:10,padding:"8px 14px",border:"1px solid #89CFF0"}}>
+                <span style={{fontSize:13,fontWeight:700,color:"#007FFF"}}>📅 {s.day}요일 {s.time} ({s.duration}분)</span>
+                <button onClick={()=>removeSchedule(i)}
+                  style={{background:"#fef2f2",border:"1px solid #fecaca",borderRadius:8,padding:"4px 8px",color:"#ef4444",fontWeight:700,cursor:"pointer",fontSize:12}}>− 삭제</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{background:"#fffbeb",borderRadius:12,padding:"10px 14px",marginBottom:14,border:"1px solid #fde68a",fontSize:12,color:"#92400e"}}>
+        💡 학생·학부모는 이름 + 전화번호 뒷 4자리로 로그인합니다.
+      </div>
+      <button onClick={submit} disabled={loading}
+        style={{width:"100%",background:"#007FFF",color:"#fff",border:"none",borderRadius:12,padding:14,fontWeight:800,cursor:"pointer",fontSize:15,opacity:loading?.7:1}}>
+        {loading?"추가 중...":"학생 추가"}
+      </button>
+    </Modal>
+  );
+};
+
+// ═══ 선생님 메인 ═══
+const TeacherMain=({session,onLogout})=>{
+  const[students,setStudents]=useState([]);const[loading,setLoading]=useState(true);
+  const[tab,setTab]=useState("students");const[sel,setSel]=useState(null);
+  const[showAdd,setShowAdd]=useState(false);const[toast,setToast]=useState(null);
+
+  const showToast=(msg,type="success")=>{setToast({msg,type});setTimeout(()=>setToast(null),2500);};
+
+  useEffect(()=>{loadStudents();},[]);
+  const loadStudents=async()=>{
+    setLoading(true);
+    const{data}=await sb.from("students").select("*").eq("teacher_id",session.teacherId).order("created_at");
+    setStudents(data||[]);setLoading(false);
+  };
+
+  const handleStudentUpdate=updated=>{
+    setStudents(prev=>prev.map(s=>s.id===updated.id?updated:s));
+    if(sel?.id===updated.id)setSel(updated);
+  };
+
+  if(sel)return(
+    <div style={{minHeight:"100vh",background:"#F0F8FF"}}>
+      <div style={{background:"#fff",borderBottom:"1px solid #e2e8f0",padding:"12px 20px",display:"flex",alignItems:"center",gap:12,position:"sticky",top:0,zIndex:100}}>
+        <button onClick={()=>setSel(null)} style={{background:"#f1f5f9",border:"none",borderRadius:10,padding:"8px 14px",fontWeight:700,cursor:"pointer",color:"#64748b",fontSize:14}}>← 목록</button>
+        <span style={{fontSize:16,fontWeight:800,color:"#1e293b"}}>{sel.name}</span>
+      </div>
+      <div style={{padding:20,maxWidth:700,margin:"0 auto"}}>
+        <StudentDetail student={sel} teacherId={session.teacherId} onBack={()=>setSel(null)} onStudentUpdate={handleStudentUpdate}/>
+      </div>
+    </div>
+  );
+
+  const allLessons=students.flatMap(s=>(s.lessons||[]).map(l=>({...l,studentName:s.name})));
+  const today=todayStr();
+
+  return(
+    <div style={{minHeight:"100vh",background:"#F0F8FF",paddingBottom:40}}>
+      {toast&&<Toast msg={toast.msg} type={toast.type}/>}
+      <div style={{background:"linear-gradient(135deg,#007FFF,#89CFF0)",padding:"24px 20px 20px",color:"#fff"}}>
+        <div style={{maxWidth:780,margin:"0 auto",display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+          <div>
+            <div style={{fontSize:13,opacity:.8,marginBottom:2}}>선생님</div>
+            <div style={{fontSize:24,fontWeight:900}}>{session.name} 선생님</div>
+            <div style={{fontSize:13,opacity:.8,marginTop:4}}>학생 {students.length}명 관리 중</div>
+          </div>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={()=>setShowAdd(true)} style={{background:"rgba(255,255,255,.25)",border:"1px solid rgba(255,255,255,.4)",borderRadius:12,padding:"8px 16px",color:"#fff",fontWeight:700,fontSize:14,cursor:"pointer"}}>+ 학생 추가</button>
+            <button onClick={onLogout} style={{background:"rgba(255,255,255,.15)",border:"1px solid rgba(255,255,255,.3)",borderRadius:12,padding:"8px 12px",color:"#fff",fontWeight:600,fontSize:13,cursor:"pointer"}}>로그아웃</button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{maxWidth:780,margin:"0 auto",padding:"20px 20px 0"}}>
+        <div style={{display:"flex",gap:8,marginBottom:20}}>
+          {[["students","학생 목록"],["calendar","전체 캘린더"]].map(([k,l])=>(
+            <button key={k} onClick={()=>setTab(k)} style={{padding:"8px 20px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:14,background:tab===k?"#007FFF":"#f1f5f9",color:tab===k?"#fff":"#64748b"}}>{l}</button>
+          ))}
+        </div>
+
+        {tab==="students"&&(
+          loading?<Spinner/>:
+          <div style={{display:"grid",gap:14}}>
+            {students.map(s=>(
+              <div key={s.id} onClick={()=>setSel(s)} style={{background:"#fff",borderRadius:20,padding:20,border:"1.5px solid #e2e8f0",cursor:"pointer",transition:"box-shadow .2s"}} onMouseEnter={e=>e.currentTarget.style.boxShadow="0 4px 24px rgba(99,102,241,.12)"} onMouseLeave={e=>e.currentTarget.style.boxShadow="none"}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                  <div>
+                    <div style={{fontSize:18,fontWeight:800,color:"#1e293b"}}>{s.name}</div>
+                    <div style={{fontSize:13,color:"#94a3b8",marginTop:2}}>{s.school} · {s.grade} · <span style={{color:"#007FFF",fontWeight:700}}>{s.level}위권</span></div>
+                    <div style={{marginTop:8,display:"flex",gap:8,flexWrap:"wrap"}}>{(s.schedule||[]).map((sc,i)=><span key={i} style={{fontSize:12,background:"#E8F4FF",color:"#007FFF",padding:"3px 10px",borderRadius:20,fontWeight:600}}>{sc.day} {sc.time}</span>)}</div>
+                  </div>
+                  <div style={{display:"flex",gap:12}}>{[["숙제",s.homework_grade],["단어",s.word_grade]].map(([l,score])=>(
+                    <div key={l} style={{textAlign:"center"}}><div style={{fontSize:11,color:"#94a3b8",marginBottom:4}}>{l}</div><GB score={score}/></div>
+                  ))}</div>
+                </div>
+              </div>
+            ))}
+            {students.length===0&&<div style={{textAlign:"center",padding:"60px 20px",color:"#94a3b8"}}><div style={{fontSize:48,marginBottom:12}}>👥</div><div style={{fontSize:16,fontWeight:600}}>아직 등록된 학생이 없어요</div><div style={{fontSize:13,marginTop:6}}>+ 학생 추가를 눌러 시작하세요</div></div>}
+          </div>
+        )}
+        {tab==="calendar"&&<Cal teacherStudents={students} accentColor="#007FFF"/>}
+      </div>
+      {showAdd&&<AddStudentModal teacherId={session.teacherId} onClose={()=>setShowAdd(false)} onAdd={s=>{setStudents(prev=>[...prev,s]);showToast(`${s.name} 학생이 추가됐어요!`);}}/>}
+    </div>
+  );
+};
+
+// ═══ 앱 루트 ═══
+function App(){
+  const[session,setSession]=useState(()=>loadSession());
+  const[loading,setLoading]=useState(false);
+
+  // 학생/학부모용 데이터
+  const[studentData,setStudentData]=useState(null);
+  const[lessons,setLessons]=useState([]);
+
+  useEffect(()=>{
+    if(session&&(session.role==="student"||session.role==="parent")){
+      loadStudentData();
+    }
+  },[session]);
+
+  const loadStudentData=async()=>{
+    if(!session?.studentId)return;
+    setLoading(true);
+    const{data:stu}=await sb.from("students").select("*").eq("id",session.studentId).single();
+    const{data:les}=await sb.from("lessons").select("*").eq("student_id",session.studentId).order("date",{ascending:false});
+    setStudentData(stu);setLessons(les||[]);setLoading(false);
+  };
+
+  const updateHomework=async(hw)=>{
+    await sb.from("students").update({homework:hw}).eq("id",session.studentId);
+    setStudentData(prev=>({...prev,homework:hw}));
+  };
+
+  const updateWords=async(words)=>{
+    await sb.from("students").update({wrong_words:words}).eq("id",session.studentId);
+    setStudentData(prev=>({...prev,wrong_words:words}));
+  };
+
+  const logout=()=>{clearSession();setSession(null);setStudentData(null);setLessons([]);};
+  const handleLogin=s=>{setSession(s);};
+
+  if(!session)return<LoginPage onLogin={handleLogin}/>;
+
+  if(session.role==="teacher")return<TeacherMain session={session} onLogout={logout}/>;
+
+  if(loading)return<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}><Spinner/></div>;
+
+  const Header=({color})=>(
+    <div style={{background:"#fff",borderBottom:"1px solid #f1f5f9",padding:"10px 16px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:100}}>
+      <span style={{fontSize:15,fontWeight:800,color:"#1e293b"}}>📚 과외 관리</span>
+      <button onClick={logout} style={{background:"#f1f5f9",border:"none",borderRadius:10,padding:"6px 14px",fontWeight:600,cursor:"pointer",color:"#64748b",fontSize:13}}>로그아웃</button>
+    </div>
+  );
+
+  if(session.role==="student"&&studentData)return(
+    <div style={{minHeight:"100vh",background:"#F0F8FF"}}>
+      <Header/>
+      <StudentPage student={studentData} lessons={lessons} onUpdateHomework={updateHomework} onUpdateWords={updateWords}/>
+    </div>
+  );
+
+  if(session.role==="parent"&&studentData)return(
+    <div style={{minHeight:"100vh",background:"#F0F8FF"}}>
+      <Header/>
+      <ParentPage student={studentData} lessons={lessons}/>
+    </div>
+  );
+
+  logout();return<LoginPage onLogin={handleLogin}/>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
